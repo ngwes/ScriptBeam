@@ -1,3 +1,3 @@
-// The path the site is served under on GitHub Pages. Read by astro.config.mjs and by
-// scripts/sync-content.mjs, which writes it into every link between pages.
+// Where GitHub Pages serves the site: https://ngwes.github.io/ScriptBeam/. Astro takes it as `base`,
+// and the page generator prefixes it to every link that goes from one page to another.
 export const base = '/ScriptBeam';
