@@ -31,15 +31,18 @@ public class ReferenceSetTests
         Assert.Contains(with, path => path.EndsWith(memoryCache, StringComparison.OrdinalIgnoreCase));
     }
 
+    // The types below come from an assembly that neither the framework nor the context type brings in.
     [Fact]
-    public void Follows_type_arguments_and_array_element_types()
-    {
-        var orderPath = typeof(Order).Assembly.Location;
+    public void Follows_type_arguments() =>
+        Assert.Contains(MemoryCachePath, Paths(new ReferenceSet([]).For(typeof(Box<MemoryDistributedCache[]>), typeof(int))), StringComparer.OrdinalIgnoreCase);
 
-        var paths = Paths(new ReferenceSet([]).For(typeof(Box<Order[]>), typeof(int)));
+    [Fact]
+    public void Follows_array_element_types() =>
+        Assert.Contains(MemoryCachePath, Paths(new ReferenceSet([]).For(typeof(Box<MemoryDistributedCache>[]), typeof(int))), StringComparer.OrdinalIgnoreCase);
 
-        Assert.Contains(paths, path => string.Equals(path, orderPath, StringComparison.OrdinalIgnoreCase));
-    }
+    [Fact]
+    public void Includes_the_assembly_of_the_result_type() =>
+        Assert.Contains(MemoryCachePath, Paths(new ReferenceSet([]).For(typeof(OrderContext), typeof(MemoryDistributedCache))), StringComparer.OrdinalIgnoreCase);
 
     [Fact]
     public void Reuses_references_and_lists_each_path_once()
@@ -79,6 +82,8 @@ public class ReferenceSetTests
 
         Assert.Contains("DynContext", ex.Message, StringComparison.Ordinal);
     }
+
+    private static string MemoryCachePath => typeof(MemoryDistributedCache).Assembly.Location;
 
     private static string[] Paths(IReadOnlyList<MetadataReference> references) =>
         references.Select(reference => reference.Display ?? "").ToArray();

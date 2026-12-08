@@ -89,6 +89,14 @@ public class ScriptCompilerTests
         Assert.Equal(1, await Run<OrderContext, int>("#warning check\n1", Ctx()));
 
     [Fact]
+    public async Task Warnings_left_out_of_errors()
+    {
+        var ex = await Assert.ThrowsAsync<ScriptCompilationException>(() => Run<OrderContext, int>("#warning check\nreturn y;", Ctx()));
+
+        Assert.Equal("CS0103", Assert.Single(ex.Errors).Id);
+    }
+
+    [Fact]
     public async Task Conversion_widens() =>
         Assert.Equal(1m, await Run<OrderContext, decimal>("1", Ctx()));
 
