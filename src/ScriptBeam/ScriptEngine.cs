@@ -110,36 +110,33 @@ public sealed class ScriptEngine
         var contextId = TypeIdentity.Of(contextType);
         var resultId = TypeIdentity.Of(resultType);
 
-        // A failed read is not followed by a write in the same call.
-        var (entry, readFailed) = await cache!.TryGetAsync(cacheKey, cancellationToken).ConfigureAwait(false);
-        if (entry is null)
+        var (stored, readFailed) = await cache!.TryGetAsync(cacheKey, cancellationToken).ConfigureAwait(false);
+        if (stored is not null)
         {
-            entry = new CacheEntry(contextId, resultId, compiler.Compile(code, contextType, resultType, cancellationToken));
-            if (!readFailed)
+            // The stored script is run as it is: the text of this call is neither compiled nor compared.
+            if (stored.ContextTypeId != contextId || stored.ResultTypeId != resultId)
             {
-                await cache.SetAsync(cacheKey, entry, cancellationToken).ConfigureAwait(false);
+                throw new ScriptCacheMismatchException(cacheKey, stored.ContextTypeId, stored.ResultTypeId, contextId, resultId);
             }
 
-            return await ScriptExecutor.RunAsync<TResult>(entry.Script, context, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                return await ScriptExecutor.RunAsync<TResult>(stored.Script, context, cancellationToken).ConfigureAwait(false);
+            }
+            catch (InvalidCompiledScriptException)
+            {
+                // The stored bytes do not load or lack their entry point: the entry is unreadable, so it is replaced.
+            }
         }
 
-        // The stored script is run as it is: the text of this call is neither compiled nor compared.
-        if (entry.ContextTypeId != contextId || entry.ResultTypeId != resultId)
+        var entry = new CacheEntry(contextId, resultId, compiler.Compile(code, contextType, resultType, cancellationToken));
+
+        // A failed read is not followed by a write in the same call. A read that returned an entry did not fail.
+        if (!readFailed)
         {
-            throw new ScriptCacheMismatchException(cacheKey, entry.ContextTypeId, entry.ResultTypeId, contextId, resultId);
+            await cache.SetAsync(cacheKey, entry, cancellationToken).ConfigureAwait(false);
         }
 
-        try
-        {
-            return await ScriptExecutor.RunAsync<TResult>(entry.Script, context, cancellationToken).ConfigureAwait(false);
-        }
-        catch (InvalidCompiledScriptException)
-        {
-            // The stored bytes do not load or lack their entry point: the entry is unreadable, so it is replaced.
-        }
-
-        entry = new CacheEntry(contextId, resultId, compiler.Compile(code, contextType, resultType, cancellationToken));
-        await cache.SetAsync(cacheKey, entry, cancellationToken).ConfigureAwait(false);
         return await ScriptExecutor.RunAsync<TResult>(entry.Script, context, cancellationToken).ConfigureAwait(false);
     }
 
