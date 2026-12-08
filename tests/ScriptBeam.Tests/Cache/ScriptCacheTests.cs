@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Caching.Distributed;
 using ScriptBeam.Internal;
 
@@ -116,6 +117,38 @@ public class ScriptCacheTests
     }
 
     [Fact]
+    public async Task A_read_that_fails_after_its_timeout_is_observed()
+    {
+        var fault = new InvalidOperationException("late");
+        var unobserved = 0;
+        EventHandler<UnobservedTaskExceptionEventArgs> handler = (_, e) =>
+        {
+            // The event is process-wide: count only the fault of this test.
+            if (e.Exception.InnerExceptions.Any(inner => ReferenceEquals(inner, fault)))
+            {
+                Interlocked.Increment(ref unobserved);
+            }
+        };
+
+        TaskScheduler.UnobservedTaskException += handler;
+        try
+        {
+            Assert.True(await FallBackThenFaultAsync(fault));
+            for (var i = 0; i < 5; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+
+            Assert.Equal(0, Volatile.Read(ref unobserved));
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= handler;
+        }
+    }
+
+    [Fact]
     public async Task A_read_that_hangs_with_no_timeout_stops_when_the_caller_cancels()
     {
         backend.HangOnGet = true;
@@ -216,6 +249,18 @@ public class ScriptCacheTests
         Assert.Empty(errors);
     }
 
+    // Lets a read time out, then faults the abandoned backend task. Returns whether the read fell back; every
+    // reference to the backend and its task stays inside this method.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static async Task<bool> FallBackThenFaultAsync(Exception fault)
+    {
+        var backend = new LateCache();
+        var cache = new ScriptCache(backend, null, null, TimeSpan.FromMilliseconds(100));
+        var (_, failed) = await cache.TryGetAsync(Key, CancellationToken.None).WaitAsync(Guard);
+        backend.Read.SetException(fault);
+        return failed;
+    }
+
     private ScriptCache Create(TimeSpan? timeout = null, DistributedCacheEntryOptions? options = null) =>
         new(backend, options, errors.Enqueue, timeout ?? DefaultTimeout);
 
@@ -224,4 +269,27 @@ public class ScriptCacheTests
             "ScriptBeam.Tests.Fixtures.OrderContext, ScriptBeam.Tests",
             "System.Decimal, System.Private.CoreLib",
             new CompiledScript([1, 2, 3, 4], [5, 6], "Submission#0", "<Factory>"));
+
+    // A backend whose reads complete only when the test completes Read.
+    private sealed class LateCache : IDistributedCache
+    {
+        public TaskCompletionSource<byte[]?> Read { get; } = new();
+
+        public byte[]? Get(string key) => throw new NotSupportedException();
+
+        public Task<byte[]?> GetAsync(string key, CancellationToken token = default) => Read.Task;
+
+        public void Set(string key, byte[] value, DistributedCacheEntryOptions options) => throw new NotSupportedException();
+
+        public Task SetAsync(string key, byte[] value, DistributedCacheEntryOptions options, CancellationToken token = default) =>
+            throw new NotSupportedException();
+
+        public void Refresh(string key) => throw new NotSupportedException();
+
+        public Task RefreshAsync(string key, CancellationToken token = default) => throw new NotSupportedException();
+
+        public void Remove(string key) => throw new NotSupportedException();
+
+        public Task RemoveAsync(string key, CancellationToken token = default) => throw new NotSupportedException();
+    }
 }
