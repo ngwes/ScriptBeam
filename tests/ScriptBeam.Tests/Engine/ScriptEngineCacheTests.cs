@@ -100,6 +100,30 @@ public class ScriptEngineCacheTests
     }
 
     [Fact]
+    public async Task An_exception_thrown_by_a_stored_script_is_not_taken_for_an_unreadable_entry()
+    {
+        var engine = Engine();
+        var thrown = new ArgumentException("no rate");
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            engine.RunAsync<OrderContext, decimal>("RateFor(\"IT\")", new OrderContext { RateFor = _ => throw thrown }, "k"));
+        var calls = 0;
+        var context = new OrderContext
+        {
+            RateFor = _ =>
+            {
+                calls++;
+                throw thrown;
+            },
+        };
+
+        var caught = await Assert.ThrowsAsync<ArgumentException>(() => engine.RunAsync<OrderContext, decimal>(NotCSharp, context, "k"));
+
+        Assert.Same(thrown, caught);
+        Assert.Equal(1, calls);
+        Assert.Equal(1, cache.Sets);
+    }
+
+    [Fact]
     public async Task A_read_that_throws_falls_back_to_compiling_and_skips_the_write()
     {
         var failure = new InvalidOperationException("read failed");
