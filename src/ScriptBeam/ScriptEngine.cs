@@ -46,6 +46,14 @@ public sealed class ScriptEngine
     /// Stops the wait for the script. The script itself is not stopped: it runs until it ends by itself.
     /// </param>
     /// <returns>The value the script returns, or <c>default(TResult)</c> when it returns nothing.</returns>
+    /// <remarks>
+    /// Argument and usage errors (<see cref="ArgumentNullException"/>, <see cref="ArgumentException"/> and
+    /// <see cref="InvalidOperationException"/>) are thrown by the call itself, before a task is returned. Every other
+    /// error comes through the returned task: <see cref="ScriptCompilationException"/>,
+    /// <see cref="ScriptCacheMismatchException"/>, <see cref="NotSupportedException"/> for a context or result type
+    /// whose assembly has no file, <see cref="OperationCanceledException"/>, and whatever the script or a delegate of
+    /// the context throws, unchanged.
+    /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="code"/> or <paramref name="context"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">
     /// <paramref name="code"/> is empty or white space, <paramref name="cacheKey"/> is empty,
@@ -62,5 +70,83 @@ public sealed class ScriptEngine
         string? cacheKey = null,
         CancellationToken cancellationToken = default)
         where TContext : class
-        => throw new NotImplementedException();
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(code);
+        ArgumentNullException.ThrowIfNull(context);
+        if (cacheKey is not null)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(cacheKey);
+            if (cache is null)
+            {
+                throw new InvalidOperationException(
+                    "A cache key was given, but the engine has no cache. Set ScriptEngineOptions.Cache, or call without a cache key.");
+            }
+        }
+
+        EnsureVisible(typeof(TContext), nameof(TContext));
+        EnsureVisible(typeof(TResult), nameof(TResult));
+
+        return RunCoreAsync<TResult>(code, context, typeof(TContext), cacheKey, cancellationToken);
+    }
+
+    // The compiled script and the cache entry live only in the locals of this call: the engine keeps nothing of a
+    // script between calls.
+    private async Task<TResult> RunCoreAsync<TResult>(
+        string code,
+        object context,
+        Type contextType,
+        string? cacheKey,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var resultType = typeof(TResult);
+        if (cacheKey is null)
+        {
+            var script = compiler.Compile(code, contextType, resultType, cancellationToken);
+            return await ScriptExecutor.RunAsync<TResult>(script, context, cancellationToken).ConfigureAwait(false);
+        }
+
+        var contextId = TypeIdentity.Of(contextType);
+        var resultId = TypeIdentity.Of(resultType);
+
+        var (stored, readFailed) = await cache!.TryGetAsync(cacheKey, cancellationToken).ConfigureAwait(false);
+        if (stored is not null)
+        {
+            // The stored script is run as it is: the text of this call is neither compiled nor compared.
+            if (stored.ContextTypeId != contextId || stored.ResultTypeId != resultId)
+            {
+                throw new ScriptCacheMismatchException(cacheKey, stored.ContextTypeId, stored.ResultTypeId, contextId, resultId);
+            }
+
+            try
+            {
+                return await ScriptExecutor.RunAsync<TResult>(stored.Script, context, cancellationToken).ConfigureAwait(false);
+            }
+            catch (InvalidCompiledScriptException)
+            {
+                // The stored bytes do not load or lack their entry point: the entry is unreadable, so it is replaced.
+            }
+        }
+
+        var entry = new CacheEntry(contextId, resultId, compiler.Compile(code, contextType, resultType, cancellationToken));
+
+        // A failed read is not followed by a write in the same call. A read that returned an entry did not fail.
+        if (!readFailed)
+        {
+            await cache.SetAsync(cacheKey, entry, cancellationToken).ConfigureAwait(false);
+        }
+
+        return await ScriptExecutor.RunAsync<TResult>(entry.Script, context, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static void EnsureVisible(Type type, string typeParameterName)
+    {
+        if (!type.IsVisible)
+        {
+            throw new ArgumentException(
+                $"The type '{type}' is not visible outside its assembly, so scripts cannot use it. Make it and the types it is built from public.",
+                typeParameterName);
+        }
+    }
 }
