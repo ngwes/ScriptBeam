@@ -62,5 +62,40 @@ public sealed class ScriptEngine
         string? cacheKey = null,
         CancellationToken cancellationToken = default)
         where TContext : class
-        => throw new NotImplementedException();
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(code);
+        ArgumentNullException.ThrowIfNull(context);
+        if (cacheKey is not null)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(cacheKey);
+            if (cache is null)
+            {
+                throw new InvalidOperationException(
+                    "A cache key was given, but the engine has no cache. Set ScriptEngineOptions.Cache, or call without a cache key.");
+            }
+        }
+
+        EnsureVisible(typeof(TContext), nameof(TContext));
+        EnsureVisible(typeof(TResult), nameof(TResult));
+
+        return RunCoreAsync<TResult>(code, context, typeof(TContext), cancellationToken);
+    }
+
+    private async Task<TResult> RunCoreAsync<TResult>(string code, object context, Type contextType, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var script = compiler.Compile(code, contextType, typeof(TResult), cancellationToken);
+        return await ScriptExecutor.RunAsync<TResult>(script, context, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static void EnsureVisible(Type type, string typeParameterName)
+    {
+        if (!type.IsVisible)
+        {
+            throw new ArgumentException(
+                $"The type '{type}' is not visible outside its assembly, so scripts cannot use it. Make it and the types it is built from public.",
+                typeParameterName);
+        }
+    }
 }
