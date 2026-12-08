@@ -1,3 +1,7 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
+
 namespace ScriptBeam.Internal;
 
 /// <summary>
@@ -11,6 +15,78 @@ internal static class ScriptExecutor
     /// </summary>
     public const string ContextName = "ScriptBeam.Script";
 
-    public static Task<TResult> RunAsync<TResult>(CompiledScript script, object context, CancellationToken cancellationToken) =>
-        throw new NotImplementedException();
+    /// <summary>
+    /// Runs <paramref name="script"/> with <paramref name="context"/> and returns its result. Anything the script throws
+    /// reaches the caller unchanged. When <paramref name="cancellationToken"/> is cancelled while the script runs, the
+    /// call stops waiting; the script keeps running and its code is unloaded once it ends.
+    /// </summary>
+    /// <exception cref="InvalidCompiledScriptException">
+    /// The bytes do not load as an assembly, or the entry point is missing or does not return <typeparamref name="TResult"/>.
+    /// </exception>
+    public static async Task<TResult> RunAsync<TResult>(CompiledScript script, object context, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var loadContext = new AssemblyLoadContext(ContextName, isCollectible: true);
+        Task<TResult>? task = null;
+        try
+        {
+            task = Start<TResult>(loadContext, script, context, cancellationToken.CanBeCanceled);
+            return await (cancellationToken.CanBeCanceled ? task.WaitAsync(cancellationToken) : task).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (task is null || task.IsCompleted)
+            {
+                loadContext.Unload();
+            }
+            else
+            {
+                UnloadWhenCompleted(task, loadContext);
+            }
+        }
+    }
+
+    // Loads the script and starts it. Kept out of the state machine of RunAsync, so that the assembly, the method and
+    // the delegate are referenced only from this frame and from the started task.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Task<TResult> Start<TResult>(AssemblyLoadContext loadContext, CompiledScript script, object context, bool onThreadPool)
+    {
+        var entry = Load<TResult>(loadContext, script);
+        return onThreadPool
+            ? Task.Run(() => entry([context, null!]))
+            : entry([context, null!]);
+    }
+
+    private static Func<object[], Task<TResult>> Load<TResult>(AssemblyLoadContext loadContext, CompiledScript script)
+    {
+        try
+        {
+            using var pe = new MemoryStream(script.Assembly, writable: false);
+            using var pdb = script.Pdb is null ? null : new MemoryStream(script.Pdb, writable: false);
+            var assembly = loadContext.LoadFromStream(pe, pdb);
+            var type = assembly.GetType(script.EntryTypeName, throwOnError: false)
+                ?? throw new InvalidCompiledScriptException($"The compiled script has no entry type '{script.EntryTypeName}'.");
+            var method = type.GetMethod(script.EntryMethodName, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+                ?? throw new InvalidCompiledScriptException($"The compiled script has no entry method '{script.EntryMethodName}'.");
+            return method.CreateDelegate<Func<object[], Task<TResult>>>();
+        }
+        catch (Exception exception) when (exception is BadImageFormatException or FileLoadException or TypeLoadException or ArgumentException)
+        {
+            throw new InvalidCompiledScriptException($"The compiled script cannot be run: {exception.Message}", exception);
+        }
+    }
+
+    // Unloads once an abandoned script ends, and observes its exception so that a late fault is not reported as unobserved.
+    private static void UnloadWhenCompleted(Task task, AssemblyLoadContext loadContext) =>
+        task.ContinueWith(
+            static (completed, state) =>
+            {
+                _ = completed.Exception;
+                ((AssemblyLoadContext)state!).Unload();
+            },
+            loadContext,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
 }
