@@ -61,7 +61,66 @@ public class FixturesTests
         Assert.Throws<InvalidDataException>(() => DocExamples.BlocksInText("text\n```csharp\nvar a = 1;\n```\n"));
 
     [Fact]
+    public async Task Thrown_lets_assertion_failures_through() =>
+        await Assert.ThrowsAnyAsync<Xunit.Sdk.XunitException>(() => Thrown.CaptureAsync(() =>
+        {
+            Assert.Equal(1, 2);
+            return Task.CompletedTask;
+        }));
+
+    [Fact]
+    public void Script_returns_the_code_of_the_named_script_block()
+    {
+        var path = WriteMarkdown("<!-- example: setup -->\n```csharp\nvar a = 1;\n```\n<!-- script: discount -->\n```csharp\nreturn Order.Total * 0.1m;\n```\n");
+        try
+        {
+            Assert.Equal("return Order.Total * 0.1m;", DocExamples.Script(path, "discount"));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData("<!-- example: discount -->\n```csharp\nvar a = 1;\n```\n")]
+    [InlineData("<!-- script: discount -->\n```csharp\nreturn 1;\n```\n<!-- script: discount -->\n```csharp\nreturn 2;\n```\n")]
+    public void Script_rejects_a_name_without_exactly_one_script_block(string markdown)
+    {
+        var path = WriteMarkdown(markdown);
+        try
+        {
+            Assert.Throws<InvalidDataException>(() => DocExamples.Script(path, "discount"));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Tested_in_lists_every_doc_example_name() =>
+        Assert.Equal(["first", "second"], DocExamples.TestedIn(typeof(TwoExamples)).Order());
+
+    [Fact]
     public void Repo_root_holds_the_solution() => Assert.True(File.Exists(Path.Combine(Repo.Root, "ScriptBeam.slnx")));
+
+    // An absolute path is used as it is by Repo.Read, so documentation files can be written outside the repository.
+    private static string WriteMarkdown(string markdown)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"scriptbeam-{Guid.NewGuid():N}.md");
+        File.WriteAllText(path, markdown);
+        return path;
+    }
+
+    public class TwoExamples
+    {
+        [DocExample("first")]
+        [DocExample("second")]
+        public void Both()
+        {
+        }
+    }
 
     // Keeps the script-defined lambda only in holder[0], so the caller decides when the code can go.
     [MethodImpl(MethodImplOptions.NoInlining)]
