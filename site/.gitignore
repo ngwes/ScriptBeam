@@ -1,0 +1,20 @@
+# Astro build output
+dist/
+# Types Astro generates
+.astro/
+
+# The pages, written from ../README.md by scripts/sync-content.mjs before every build
+src/content/docs/
+
+# npm packages
+node_modules/
+
+# npm logs
+npm-debug.log*
+
+# Local environment files
+.env
+.env.production
+
+# macOS folder metadata
+.DS_Store

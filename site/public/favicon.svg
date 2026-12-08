@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <title>ScriptBeam</title>
+  <defs>
+    <linearGradient id="cone" x1="8" y1="24" x2="30" y2="2" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5ad9ec" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#5ad9ec" stop-opacity="0.3"/>
+    </linearGradient>
+    <linearGradient id="core" x1="8" y1="24" x2="28" y2="4" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.6" stop-color="#b5f0f8"/>
+      <stop offset="1" stop-color="#5ad9ec" stop-opacity="0.8"/>
+    </linearGradient>
+    <clipPath id="tile">
+      <rect width="32" height="32" rx="7"/>
+    </clipPath>
+  </defs>
+  <rect width="32" height="32" rx="7" fill="#0a0f1e"/>
+  <g clip-path="url(#tile)">
+    <path d="M8 24 L34 8.4 L23.6 -2 Z" fill="url(#cone)"/>
+    <path d="M8 24 L28 4" stroke="url(#core)" stroke-width="3.2" stroke-linecap="round"/>
+    <circle cx="8" cy="24" r="5" fill="#f5b14c" fill-opacity="0.22"/>
+    <circle cx="8" cy="24" r="2.9" fill="#f5b14c"/>
+  </g>
+</svg>

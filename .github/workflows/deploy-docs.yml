@@ -1,0 +1,53 @@
+name: Documentation site
+
+on:
+  push:
+    branches: [main]
+    # The documentation site is generated from README.md and built from ./site
+    paths:
+      - README.md
+      - site/**
+      - .github/workflows/deploy-docs.yml
+  # A pull request builds the site, which also checks every link in it; nothing is deployed
+  pull_request:
+    branches: [main]
+    paths:
+      - README.md
+      - site/**
+      - .github/workflows/deploy-docs.yml
+  # Lets the workflow be started by hand from the Actions tab
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+      - name: Install, build and upload the site
+        uses: withastro/action@v6
+        with:
+          path: ./site
+
+  deploy:
+    # Deploys only once the repository variable DEPLOY_DOCS is 'true', which is set after GitHub
+    # Pages has been turned on (Settings > Pages > Source: GitHub Actions)
+    if: github.event_name != 'pull_request' && vars.DEPLOY_DOCS == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

@@ -1,0 +1,501 @@
+/*
+ * ScriptBeam theme for Starlight: a beam of light in the dark.
+ *
+ * A deep night-blue ground, one luminous cyan for structure, links and the current place, and a warm
+ * amber kept for the few things that ask for attention (caution notes, highlighted text). The dark
+ * theme is the default; the light theme keeps the same roles on a cool paper white. Every text
+ * colour reaches WCAG AA (4.5:1) in both themes: `npm run check:contrast` verifies the main pairs,
+ * which is why they are written as plain hex values.
+ *
+ * Fonts (self-hosted, loaded in astro.config.mjs): Plus Jakarta Sans for headings and text,
+ * JetBrains Mono for code.
+ *
+ * Starlight puts its own styles in cascade layers; this file is not layered, so it wins over them.
+ */
+
+/* ---------- Tokens ---------- */
+
+:root {
+	--sl-font: 'Plus Jakarta Sans';
+	--sl-font-mono: 'JetBrains Mono';
+
+	--sl-text-h1: 2rem;
+	--sl-text-h2: 1.5rem;
+	--sl-text-h3: 1.1875rem;
+	--sl-text-h4: 1.0625rem;
+	--sl-text-h5: 1rem;
+	--sl-line-height-headings: 1.25;
+
+	--sb-radius: 0.5rem;
+	--sb-radius-sm: 0.3125rem;
+	--sb-ease: 160ms ease-out;
+}
+
+@media (min-width: 50em) {
+	:root {
+		--sl-text-h1: 2.5rem;
+		--sl-text-h2: 1.625rem;
+		--sl-text-h3: 1.25rem;
+	}
+}
+
+/* Dark, the default */
+:root {
+	--sl-color-white: #f4f7fc;
+	--sl-color-gray-1: #e6ebf4;
+	--sl-color-gray-2: #d3dbe8;
+	--sl-color-gray-3: #96a3bd;
+	--sl-color-gray-4: #56637f;
+	--sl-color-gray-5: #232e48;
+	--sl-color-gray-6: #121a2e;
+	--sl-color-gray-7: #0e1527;
+	--sl-color-black: #0a0f1e;
+
+	--sl-color-accent-low: #0c2833;
+	--sl-color-accent: #3fd0e6;
+	--sl-color-accent-high: #9debf6;
+
+	--sl-color-text: #d3dbe8;
+	--sl-color-text-accent: #5ad9ec;
+	--sl-color-text-invert: #06121c;
+	--sl-color-bg: #0a0f1e;
+	--sl-color-bg-nav: #0c1426;
+	--sl-color-bg-sidebar: #0b1222;
+	--sl-color-bg-inline-code: #17213a;
+	--sl-color-bg-accent: #5ad9ec;
+	--sl-color-hairline-light: #2a3653;
+	--sl-color-hairline: #1c263e;
+	--sl-color-hairline-shade: #1c263e;
+	--sl-color-backdrop-overlay: rgb(5 8 18 / 0.72);
+
+	/* Notes and tips follow the beam; caution is the amber; success and danger keep their meaning */
+	--sl-color-blue-low: #0c2833;
+	--sl-color-blue: #5ad9ec;
+	--sl-color-blue-high: #b5f0f8;
+	--sl-color-purple-low: #0c2833;
+	--sl-color-purple: #5ad9ec;
+	--sl-color-purple-high: #b5f0f8;
+	--sl-color-green-low: #0d261d;
+	--sl-color-green: #6fe0a4;
+	--sl-color-green-high: #b6f2d2;
+	--sl-color-orange-low: #2a1f0e;
+	--sl-color-orange: #f5b14c;
+	--sl-color-orange-high: #ffd99c;
+	--sl-color-red-low: #2d1418;
+	--sl-color-red: #ff8f85;
+	--sl-color-red-high: #ffc9c3;
+
+	--sl-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.35);
+	--sl-shadow-md: 0 4px 16px rgb(0 0 0 / 0.4);
+	--sl-shadow-lg: 0 12px 40px rgb(0 0 0 / 0.5);
+
+	/* The beam: the luminous colour of rules and glows, and its halo */
+	--sb-beam: #5ad9ec;
+	--sb-beam-core: #d9fbff;
+	--sb-glow: rgb(90 217 236 / 0.45);
+	--sb-glow-soft: rgb(90 217 236 / 0.16);
+	--sb-haze: rgb(90 217 236 / 0.035);
+	--sb-amber: #f5b14c;
+	--sb-selection: rgb(90 217 236 / 0.26);
+	--sb-link-underline: rgb(90 217 236 / 0.42);
+	--sb-code-bg: #0e1629;
+	--sb-code-header: #0b1222;
+	--sb-code-frame: #223050;
+}
+
+/* Light */
+:root[data-theme='light'] {
+	--sl-color-white: #0a1120;
+	--sl-color-gray-1: #141d2e;
+	--sl-color-gray-2: #1f2a3d;
+	--sl-color-gray-3: #4d5a72;
+	--sl-color-gray-4: #8692a8;
+	--sl-color-gray-5: #d3dbe7;
+	--sl-color-gray-6: #e9eef6;
+	--sl-color-gray-7: #f1f5fa;
+	--sl-color-black: #ffffff;
+
+	--sl-color-accent-low: #d8f1f5;
+	--sl-color-accent: #00707f;
+	--sl-color-accent-high: #00515c;
+
+	--sl-color-text: #1f2a3d;
+	--sl-color-text-accent: #00707f;
+	--sl-color-text-invert: #ffffff;
+	--sl-color-bg: #f8fafd;
+	--sl-color-bg-nav: #ffffff;
+	--sl-color-bg-sidebar: #f1f5fa;
+	--sl-color-bg-inline-code: #e4ebf5;
+	--sl-color-bg-accent: #00707f;
+	--sl-color-hairline-light: #c9d3e1;
+	--sl-color-hairline: #dfe5ee;
+	--sl-color-hairline-shade: #dfe5ee;
+	--sl-color-backdrop-overlay: rgb(10 17 32 / 0.4);
+
+	--sl-color-blue-low: #d8f1f5;
+	--sl-color-blue: #00707f;
+	--sl-color-blue-high: #00434c;
+	--sl-color-purple-low: #d8f1f5;
+	--sl-color-purple: #00707f;
+	--sl-color-purple-high: #00434c;
+	--sl-color-green-low: #dcf3e7;
+	--sl-color-green: #17734a;
+	--sl-color-green-high: #0b4a2e;
+	--sl-color-orange-low: #fbefd9;
+	--sl-color-orange: #8a5200;
+	--sl-color-orange-high: #5c3600;
+	--sl-color-red-low: #fbe4e1;
+	--sl-color-red: #b3261e;
+	--sl-color-red-high: #7a1712;
+
+	--sl-shadow-sm: 0 1px 2px rgb(10 17 32 / 0.08);
+	--sl-shadow-md: 0 4px 14px rgb(10 17 32 / 0.08);
+	--sl-shadow-lg: 0 12px 36px rgb(10 17 32 / 0.12);
+
+	--sb-beam: #0098ad;
+	--sb-beam-core: #00707f;
+	--sb-glow: rgb(0 152 173 / 0.3);
+	--sb-glow-soft: rgb(0 112 127 / 0.14);
+	--sb-haze: rgb(0 152 173 / 0.03);
+	--sb-amber: #c77a00;
+	--sb-selection: rgb(0 152 173 / 0.2);
+	--sb-link-underline: rgb(0 112 127 / 0.4);
+	--sb-code-bg: #eef3f9;
+	--sb-code-header: #e4ebf5;
+	--sb-code-frame: #d3dbe7;
+}
+
+/* ---------- Page ---------- */
+
+/* One faint diagonal beam across the page, fixed while the content scrolls */
+body {
+	background-image: linear-gradient(
+		118deg,
+		transparent 0 52%,
+		var(--sb-haze) 60%,
+		transparent 70%
+	);
+	background-attachment: fixed;
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+	background-color: var(--sb-selection);
+}
+
+/* Keyboard focus: the accent outline with a restrained halo */
+:focus-visible {
+	outline: 2px solid var(--sl-color-accent);
+	outline-offset: 2px;
+	box-shadow: 0 0 0 5px var(--sb-glow-soft);
+}
+
+/* ---------- Header ---------- */
+
+header.header {
+	border-bottom-color: var(--sl-color-hairline);
+}
+
+/* The thin luminous rule under the header: bright where it starts, fading as it travels right */
+header.header::after {
+	content: '';
+	position: absolute;
+	inset-inline: 0;
+	bottom: -1px;
+	height: 1px;
+	pointer-events: none;
+	background: linear-gradient(
+		90deg,
+		transparent 0,
+		var(--sb-beam) 8%,
+		var(--sb-beam-core) 22%,
+		var(--sb-beam) 40%,
+		transparent 85%
+	);
+	box-shadow: 0 0 10px 0.5px var(--sb-glow);
+}
+:root[data-theme='light'] header.header::after {
+	box-shadow: none;
+	opacity: 0.8;
+}
+
+.site-title {
+	gap: 0.625rem;
+	color: var(--sl-color-white);
+	font-size: 1.1875rem;
+	font-weight: 700;
+	letter-spacing: -0.015em;
+}
+.site-title img {
+	height: 1.75rem;
+	width: auto;
+}
+
+/* The search box */
+@media (min-width: 50rem) {
+	site-search button[data-open-modal] {
+		border: 1px solid var(--sl-color-hairline-light);
+		border-radius: var(--sb-radius);
+		background-color: var(--sl-color-gray-7);
+		color: var(--sl-color-gray-3);
+		transition:
+			border-color var(--sb-ease),
+			box-shadow var(--sb-ease);
+	}
+	site-search button[data-open-modal]:hover {
+		border-color: var(--sl-color-accent);
+		color: var(--sl-color-gray-2);
+		box-shadow: 0 0 0 3px var(--sb-glow-soft);
+	}
+	site-search button[data-open-modal] > kbd {
+		border-radius: var(--sb-radius-sm);
+		background-color: var(--sl-color-gray-6);
+		color: var(--sl-color-gray-3);
+	}
+}
+site-search dialog {
+	border: 1px solid var(--sl-color-hairline-light);
+	border-radius: var(--sb-radius);
+	background-color: var(--sl-color-black);
+}
+#starlight__search {
+	--pagefind-ui-border-radius: var(--sb-radius-sm);
+	--pagefind-ui-border: var(--sl-color-hairline-light);
+}
+
+/* ---------- Type ---------- */
+
+h1#_top {
+	font-weight: 800;
+	letter-spacing: -0.025em;
+	color: var(--sl-color-white);
+}
+
+.sl-markdown-content :is(h2, h3, h4, h5, h6):not(:where(.not-content *)) {
+	color: var(--sl-color-white);
+	letter-spacing: -0.015em;
+}
+.sl-markdown-content h2:not(:where(.not-content *)) {
+	font-weight: 700;
+}
+.sl-markdown-content :is(h3, h4, h5, h6):not(:where(.not-content *)) {
+	font-weight: 600;
+}
+
+/* Every h2 sits on a hairline, with a short stretch of the beam where it starts */
+.sl-markdown-content .sl-heading-wrapper.level-h2 {
+	padding-bottom: 0.5rem;
+	background:
+		linear-gradient(90deg, var(--sb-beam), transparent) left bottom / 3.5rem 2px no-repeat,
+		linear-gradient(var(--sl-color-hairline), var(--sl-color-hairline)) left bottom / 100% 1px no-repeat;
+}
+.sl-markdown-content :is(h1, h2, h3) code {
+	font-size: 0.85em;
+}
+
+/* Links: the accent, with an underline that brightens on hover */
+.sl-markdown-content a:not(:where(.not-content *)) {
+	color: var(--sl-color-text-accent);
+	text-decoration-line: underline;
+	text-decoration-color: var(--sb-link-underline);
+	text-decoration-thickness: 1px;
+	text-underline-offset: 0.22em;
+	transition: text-decoration-color var(--sb-ease);
+}
+.sl-markdown-content a:not(:where(.not-content *)):hover {
+	text-decoration-color: currentColor;
+	text-decoration-thickness: 2px;
+}
+
+.sl-markdown-content strong:not(:where(.not-content *)) {
+	color: var(--sl-color-white);
+	font-weight: 700;
+}
+
+/* Highlighted text: one of the few places the amber appears */
+.sl-markdown-content mark:not(:where(.not-content *)) {
+	padding-inline: 0.15em;
+	border-radius: 0.2em;
+	background-color: var(--sl-color-orange-low);
+	color: var(--sl-color-white);
+	box-shadow: inset 0 -2px 0 var(--sb-amber);
+}
+
+/* ---------- Content ---------- */
+
+.sl-markdown-content code:not(:where(.not-content *)) {
+	padding: 0.125em 0.375em;
+	border: 1px solid var(--sl-color-hairline);
+	border-radius: var(--sb-radius-sm);
+	color: var(--sl-color-text);
+	font-size: 0.875em;
+}
+
+.sl-markdown-content hr:not(:where(.not-content *)) {
+	border: 0;
+	height: 1px;
+	background: linear-gradient(90deg, transparent, var(--sl-color-hairline-light) 20% 80%, transparent);
+}
+
+.sl-markdown-content blockquote:not(:where(.not-content *)) {
+	border-inline-start: 2px solid var(--sl-color-hairline-light);
+	color: var(--sl-color-gray-2);
+}
+
+.sl-markdown-content table:not(:where(.not-content *)) {
+	font-size: var(--sl-text-sm);
+}
+.sl-markdown-content th:not(:where(.not-content *)) {
+	color: var(--sl-color-white);
+	font-weight: 600;
+	border-bottom: 2px solid var(--sl-color-hairline-light);
+	background-color: transparent;
+}
+.sl-markdown-content :is(th, td):not(:where(.not-content *)) {
+	border-inline: 0;
+	border-top: 0;
+}
+.sl-markdown-content td:not(:where(.not-content *)) {
+	border-bottom: 1px solid var(--sl-color-hairline);
+}
+/* On a phone a wide table scrolls sideways; its last column, usually the prose, keeps a readable
+ * width instead of wrapping word by word */
+@media (max-width: 50em) {
+	.sl-markdown-content td:last-child:not(:where(.not-content *)) {
+		min-width: 13rem;
+	}
+}
+
+.sl-markdown-content img:not(:where(.not-content *)) {
+	border-radius: var(--sb-radius);
+}
+
+/* ---------- Code blocks (themed in ec.config.mjs and src/code-themes.mjs) ---------- */
+
+.expressive-code .frame {
+	transition: box-shadow var(--sb-ease);
+}
+/* Code shows the characters as typed: no ligature turns == or => into a single glyph */
+.expressive-code pre,
+code,
+kbd {
+	font-variant-ligatures: none;
+}
+.expressive-code .frame:focus-within {
+	box-shadow: 0 0 0 3px var(--sb-glow-soft);
+}
+
+/* ---------- Asides ---------- */
+
+.starlight-aside {
+	border-inline-start-width: 3px;
+	border-radius: 0 var(--sb-radius) var(--sb-radius) 0;
+	color: var(--sl-color-white);
+}
+.starlight-aside__title {
+	font-weight: 700;
+	letter-spacing: 0.01em;
+}
+
+/* ---------- Navigation ---------- */
+
+/* Sidebar: the current page is lit by the beam (a bar of light and a fading wash) */
+.sidebar-content a {
+	border-radius: var(--sb-radius-sm);
+	transition:
+		color var(--sb-ease),
+		background-color var(--sb-ease);
+}
+.sidebar-content a:hover {
+	color: var(--sl-color-white);
+}
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:hover,
+.sidebar-content a[aria-current='page']:focus {
+	color: var(--sl-color-text-accent);
+	font-weight: 600;
+	background: linear-gradient(90deg, var(--sl-color-accent-low), transparent 95%);
+	box-shadow:
+		inset 2px 0 0 var(--sb-beam),
+		inset 10px 0 10px -10px var(--sb-glow);
+	border-radius: 0 var(--sb-radius-sm) var(--sb-radius-sm) 0;
+}
+.sidebar-content .group-label .large {
+	color: var(--sl-color-white);
+	font-weight: 700;
+	font-size: var(--sl-text-sm);
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+}
+
+/* "On this page": the current heading takes the accent */
+starlight-toc h2,
+mobile-starlight-toc .toggle {
+	color: var(--sl-color-white);
+	letter-spacing: 0.02em;
+}
+starlight-toc a[aria-current='true'],
+mobile-starlight-toc a[aria-current='true'] {
+	color: var(--sl-color-text-accent);
+	font-weight: 600;
+}
+
+/* Previous and next */
+.pagination-links a {
+	border: 1px solid var(--sl-color-hairline-light);
+	border-radius: var(--sb-radius);
+	box-shadow: none;
+	transition:
+		border-color var(--sb-ease),
+		box-shadow var(--sb-ease);
+}
+.pagination-links a:hover {
+	border-color: var(--sl-color-accent);
+	box-shadow: 0 0 0 3px var(--sb-glow-soft);
+}
+.pagination-links .link-title {
+	color: var(--sl-color-white);
+	font-weight: 600;
+}
+
+/* The menu button of the phone layout: a quiet button that lights up while the menu is open */
+.sl-menu-button {
+	border: 1px solid var(--sl-color-hairline-light);
+	background-color: var(--sl-color-gray-6);
+	color: var(--sl-color-white);
+	box-shadow: none;
+}
+.sl-menu-button:has(~ :popover-open) {
+	border-color: var(--sl-color-accent);
+	background-color: var(--sl-color-accent-low);
+	color: var(--sl-color-text-accent);
+	box-shadow: 0 0 0 3px var(--sb-glow-soft);
+}
+
+/* Starlight components the content may use later */
+.card,
+.sl-link-card,
+starlight-file-tree {
+	border-radius: var(--sb-radius);
+}
+.sl-badge {
+	border-radius: var(--sb-radius-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		transition-duration: 0s !important;
+	}
+}
+
+@media print {
+	body {
+		background-image: none;
+	}
+	header.header::after {
+		display: none;
+	}
+}
