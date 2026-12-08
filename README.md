@@ -2,7 +2,7 @@
 
 ScriptBeam runs C# script text against a context object and returns a result of the type you choose. The compiled code of every script can always be unloaded, so memory does not grow with the number of scripts or of executions.
 
-Use it when an application has to run small pieces of logic that are stored as text and change without a redeploy: discount rules, validations, routing decisions. You write the script in plain C#, give it an object with the data and the operations it may use, and get back a typed result. Every call loads the compiled script into its own collectible load context and unloads it when the script ends; with a distributed cache, the compiled code is shared between calls and between processes, so a script is compiled once.
+Use it when an application has to run small pieces of logic that are stored as text and change without a redeploy: discount rules, validations, routing decisions. You write the script in plain C#, give it an object with the data and the operations it may use, and get back a typed result. Every call loads the compiled script into its own collectible load context and unloads it when the script ends; with a distributed cache, the compiled code is shared between calls and between processes, so a script is not compiled on every call.
 
 <!-- docs-site:skip-start -->
 Documentation site: <https://ngwes.github.io/ScriptBeam/>
@@ -361,7 +361,7 @@ Every exception the library can produce, and how it reaches you:
 | `ArgumentNullException` | `code` or `context` is null | thrown by the call to `RunAsync` |
 | `ArgumentException` | `code` is empty or white space, `cacheKey` is empty, or the context or result type is not visible outside its assembly | thrown by the call to `RunAsync` |
 | `InvalidOperationException` | a `cacheKey` is given and the engine has no cache | thrown by the call to `RunAsync` |
-| `NotSupportedException` | an assembly in `References`, or the .NET framework itself, has no file on disk | thrown by the `ScriptEngine` constructor |
+| `NotSupportedException` | an assembly in `References` has no file on disk, or the .NET framework assemblies have none (single-file publish) | thrown by the `ScriptEngine` constructor |
 | `NotSupportedException` | the assembly of the context or result type has no file on disk | through the returned task |
 | `ScriptCompilationException` | the script does not compile | through the returned task |
 | `ScriptCacheMismatchException` | the cache entry was compiled for other types | through the returned task |
