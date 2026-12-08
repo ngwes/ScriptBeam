@@ -126,15 +126,34 @@ public class ScriptEngineCacheTests
     public async Task A_read_that_hangs_times_out_and_falls_back_to_compiling()
     {
         var engine = Engine(options => options.CacheTimeout = TimeSpan.FromMilliseconds(100));
-
-        // Compiles once without the cache, so that the time measured below is not the first compilation in the process.
-        await engine.RunAsync<OrderContext, decimal>(Doubled, Ctx());
         cache.HangOnGet = true;
 
-        var result = await engine.RunAsync<OrderContext, decimal>(Doubled, Ctx(), "k").WaitAsync(TimeSpan.FromSeconds(2));
+        // The bound only proves that the call does not hang; it is far above the configured timeout.
+        var result = await engine.RunAsync<OrderContext, decimal>(Doubled, Ctx(), "k").WaitAsync(TimeSpan.FromSeconds(10));
 
         Assert.Equal(20m, result);
         Assert.IsType<TimeoutException>(Assert.Single(cacheErrors));
+        Assert.Equal(0, cache.Sets);
+    }
+
+    [Fact]
+    public async Task Without_a_cache_timeout_a_hung_read_waits_until_the_caller_cancels()
+    {
+        var engine = Engine(options => options.CacheTimeout = Timeout.InfiniteTimeSpan);
+
+        // Compiles once without the cache, so that a call that falls back to compiling would end well within the wait below.
+        await engine.RunAsync<OrderContext, decimal>(Doubled, Ctx());
+        cache.HangOnGet = true;
+        using var cancellation = new CancellationTokenSource();
+
+        var call = engine.RunAsync<OrderContext, decimal>(Doubled, Ctx(), "k", cancellation.Token);
+
+        // The default timeout is one second: a call still running after one and a half seconds proves the option is used.
+        await Assert.ThrowsAsync<TimeoutException>(() => call.WaitAsync(TimeSpan.FromMilliseconds(1500)));
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Empty(cacheErrors);
+        Assert.Equal(0, cache.Sets);
     }
 
     [Fact]
