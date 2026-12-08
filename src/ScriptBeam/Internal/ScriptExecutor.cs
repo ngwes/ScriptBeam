@@ -38,6 +38,8 @@ internal static class ScriptExecutor
         {
             if (task is null || task.IsCompleted)
             {
+                // The task may have faulted after a cancelled wait stopped watching it: observe the fault here too.
+                _ = task?.Exception;
                 loadContext.Unload();
             }
             else
@@ -53,9 +55,25 @@ internal static class ScriptExecutor
     private static Task<TResult> Start<TResult>(AssemblyLoadContext loadContext, CompiledScript script, object context, bool onThreadPool)
     {
         var entry = Load<TResult>(loadContext, script);
-        return onThreadPool
-            ? Task.Run(() => entry([context, null!]))
-            : entry([context, null!]);
+        if (onThreadPool)
+        {
+            return Task.Run(() => entry([context, null!]));
+        }
+
+        // Compiled script code does not use ConfigureAwait(false), so its awaits would post their continuations to the
+        // caller's synchronization context: a caller blocking on the result would deadlock, and a context that stops
+        // running posted work would leave the script unfinished and its code loaded. Without one, the script still
+        // starts on the caller's thread and continues on the thread pool.
+        var callerContext = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(null);
+        try
+        {
+            return entry([context, null!]);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(callerContext);
+        }
     }
 
     private static Func<object[], Task<TResult>> Load<TResult>(AssemblyLoadContext loadContext, CompiledScript script)
