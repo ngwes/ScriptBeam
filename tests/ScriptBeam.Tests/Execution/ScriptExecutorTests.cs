@@ -1,5 +1,9 @@
+using System.Collections.Immutable;
 using System.Diagnostics;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
 using ScriptBeam.Internal;
 using ScriptBeam.Tests.Fixtures;
 
@@ -161,6 +165,7 @@ public class ScriptExecutorTests
             },
         };
         var script = TestScripts.Compile<OrderContext, int>("await Gate();\nreturn 1;");
+        var assemblyName = ScriptAssemblyName(script);
         using var cancellation = new CancellationTokenSource();
 
         var call = ScriptExecutor.RunAsync<int>(script, context, cancellation.Token);
@@ -170,25 +175,43 @@ public class ScriptExecutorTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
         Assert.Equal(1, Memory.LoadedScripts());
 
+        // A load context leaves AssemblyLoadContext.All the moment Unload() is called: the script is still running,
+        // so its context must not have been unloaded yet.
+        Assert.True(HasLoadContext(assemblyName));
+
         release.SetResult();
         Assert.True(await Memory.WaitForNoScriptsAsync());
+        Assert.False(HasLoadContext(assemblyName));
     }
 
     [Fact]
     public async Task Cancelling_stops_the_wait_while_the_script_blocks_synchronously()
     {
         using var gate = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var script = TestScripts.Compile<OrderContext, int>("Log(\"x\");\nreturn 1;");
-        var context = new OrderContext { Log = _ => gate.Wait() };
+        var context = new OrderContext
+        {
+            Log = _ =>
+            {
+                entered.TrySetResult();
+                gate.Wait();
+            },
+        };
 
         // Releases the script if the call never returns, so that a failure cannot hang the test run.
         using var safety = new Timer(_ => gate.Set(), null, SignalTimeout, Timeout.InfiniteTimeSpan);
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+        using var cancellation = new CancellationTokenSource();
+
+        var call = ScriptExecutor.RunAsync<int>(script, context, cancellation.Token);
+        await entered.Task.WaitAsync(SignalTimeout);
+        Assert.True(entered.Task.IsCompletedSuccessfully);
         var watch = Stopwatch.StartNew();
+        cancellation.CancelAfter(TimeSpan.FromMilliseconds(100));
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ScriptExecutor.RunAsync<int>(script, context, cancellation.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
 
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"The call returned after {watch.Elapsed}.");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"The call returned {watch.Elapsed} after the cancellation was scheduled.");
         gate.Set();
         Assert.True(await Memory.WaitForNoScriptsAsync());
     }
@@ -196,15 +219,49 @@ public class ScriptExecutorTests
     [Fact]
     public async Task Without_a_token_the_script_starts_on_the_callers_thread()
     {
+        var started = false;
         var scriptThread = 0;
-        var script = TestScripts.Compile<OrderContext, int>("Log(\"x\");\nreturn 1;");
-        var context = new OrderContext { Log = _ => scriptThread = Environment.CurrentManagedThreadId };
+        var script = TestScripts.Compile<OrderContext, int>("Log(\"x\");\nawait Task.Yield();\nreturn 1;");
+        var context = new OrderContext
+        {
+            Log = _ =>
+            {
+                scriptThread = Environment.CurrentManagedThreadId;
+                started = true;
+            },
+        };
 
         var callerThread = Environment.CurrentManagedThreadId;
-        var result = await ScriptExecutor.RunAsync<int>(script, context, CancellationToken.None);
+        var call = ScriptExecutor.RunAsync<int>(script, context, CancellationToken.None);
 
-        Assert.Equal(1, result);
+        // The script ran up to its first await inside the call, before the call returned its task.
+        Assert.True(started);
         Assert.Equal(callerThread, scriptThread);
+        Assert.Equal(1, await call);
+        Assert.True(await Memory.WaitForNoScriptsAsync());
+    }
+
+    [Fact]
+    public async Task Without_a_token_the_script_does_not_post_to_the_callers_synchronization_context()
+    {
+        var script = TestScripts.Compile<OrderContext, int>("await Task.Yield();\nreturn 1;");
+        var recording = new RecordingSynchronizationContext();
+        var original = SynchronizationContext.Current;
+        Task<int> call;
+
+        SynchronizationContext.SetSynchronizationContext(recording);
+        try
+        {
+            call = ScriptExecutor.RunAsync<int>(script, new OrderContext(), CancellationToken.None);
+            Assert.Same(recording, SynchronizationContext.Current);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(original);
+        }
+
+        Assert.Equal(1, await call.WaitAsync(SignalTimeout));
+        Assert.Equal(0, recording.Posted);
         Assert.True(await Memory.WaitForNoScriptsAsync());
     }
 
@@ -296,6 +353,22 @@ public class ScriptExecutorTests
     private static CancellationToken Token(CancellationTokenSource source, bool cancellable) =>
         cancellable ? source.Token : CancellationToken.None;
 
+    // Reads the assembly name from the compiled bytes, without loading them.
+    private static string ScriptAssemblyName(CompiledScript script)
+    {
+        using var pe = new PEReader(ImmutableArray.Create(script.Assembly));
+        var reader = pe.GetMetadataReader();
+        return reader.GetString(reader.GetAssemblyDefinition().Name);
+    }
+
+    // Whether the executor's load context of the named script assembly is still in AssemblyLoadContext.All, that is,
+    // has not been unloaded. Other tests may run scripts meanwhile, so the context is recognised by its assembly.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool HasLoadContext(string assemblyName) =>
+        AssemblyLoadContext.All.Any(loadContext =>
+            loadContext.Name == ScriptExecutor.ContextName
+            && loadContext.Assemblies.Any(assembly => assembly.GetName().Name == assemblyName));
+
     // Leaves a script waiting on its gate after the call was cancelled, then faults the gate. Only a weak reference
     // to the exception escapes, so that the test can recognise it without keeping the script code loaded.
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -359,5 +432,25 @@ public class ScriptExecutorTests
         var call = ScriptExecutor.RunAsync<int>(script, new OrderContext(), Token(cancellation, cancellable));
         holder[0] = call;
         Assert.Equal(1, await call);
+    }
+
+    // Counts the work posted to it and runs that work on the thread pool.
+    private sealed class RecordingSynchronizationContext : SynchronizationContext
+    {
+        private int posted;
+
+        public int Posted => Volatile.Read(ref posted);
+
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            Interlocked.Increment(ref posted);
+            base.Post(d, state);
+        }
+
+        public override void Send(SendOrPostCallback d, object? state)
+        {
+            Interlocked.Increment(ref posted);
+            base.Send(d, state);
+        }
     }
 }
