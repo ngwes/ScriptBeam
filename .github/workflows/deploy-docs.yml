@@ -1,0 +1,54 @@
+name: Documentation site
+
+on:
+  push:
+    branches: [main]
+    # Only changes that can alter the site start a run: the README it is made from, the site/
+    # folder, and this file
+    paths:
+      - README.md
+      - site/**
+      - .github/workflows/deploy-docs.yml
+  # For a pull request the job compiles the site, link validation included, purely as a check
+  pull_request:
+    branches: [main]
+    paths:
+      - README.md
+      - site/**
+      - .github/workflows/deploy-docs.yml
+  # A "Run workflow" button on the Actions page
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch the sources
+        uses: actions/checkout@v7
+      - name: Build site/ and hand it to Pages as an artifact
+        uses: withastro/action@v6
+        with:
+          path: ./site
+
+  deploy:
+    # Publishing waits for an opt-in: the repository variable DEPLOY_DOCS, set to 'true' once Pages
+    # is configured to take its content from Actions
+    if: github.event_name != 'pull_request' && vars.DEPLOY_DOCS == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish the artifact on github.io
+        id: deployment
+        uses: actions/deploy-pages@v5

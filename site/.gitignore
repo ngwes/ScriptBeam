@@ -1,0 +1,13 @@
+# Everything below is produced on this machine and can be recreated:
+# - the built site and Astro's type cache
+dist/
+.astro/
+# - the pages that scripts/sync-content.mjs derives from ../README.md
+src/content/docs/
+# - installed packages, and npm's crash logs
+node_modules/
+npm-debug.log*
+# - local secrets and OS clutter
+.env
+.env.production
+.DS_Store
