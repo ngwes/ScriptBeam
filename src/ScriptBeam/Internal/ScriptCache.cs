@@ -31,7 +31,9 @@ internal sealed class ScriptCache
         byte[]? data;
         try
         {
-            data = await WithinTimeoutAsync(cache.GetAsync(key, cancellationToken), cancellationToken).ConfigureAwait(false);
+            var read = cache.GetAsync(key, cancellationToken);
+            await WithinTimeoutAsync(read, cancellationToken).ConfigureAwait(false);
+            data = await read.ConfigureAwait(false);
         }
         catch (Exception ex) when (!(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
         {
@@ -57,19 +59,6 @@ internal sealed class ScriptCache
         catch (Exception ex) when (!(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
         {
             Report(ex);
-        }
-    }
-
-    private async Task<T> WithinTimeoutAsync<T>(Task<T> operation, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await operation.WaitAsync(timeout, cancellationToken).ConfigureAwait(false);
-        }
-        catch
-        {
-            Observe(operation);
-            throw;
         }
     }
 
