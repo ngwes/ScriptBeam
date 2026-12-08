@@ -60,6 +60,21 @@ public class ScriptExecutorTests
         Assert.True(await Memory.WaitForNoScriptsAsync());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_exception_thrown_synchronously_by_the_entry_reaches_the_caller_unwrapped(bool cancellable)
+    {
+        // The entry casts the context to the type the script was compiled for, before the script's body runs.
+        var script = TestScripts.Compile<OrderContext, int>("1");
+        using var cancellation = new CancellationTokenSource();
+
+        var info = await Thrown.CaptureAsync(() => ScriptExecutor.RunAsync<int>(script, new Customer(), Token(cancellation, cancellable)));
+
+        Assert.Equal("System.InvalidCastException", info.TypeName);
+        Assert.True(await Memory.WaitForNoScriptsAsync());
+    }
+
     [Fact]
     public async Task A_bad_image_exception_thrown_by_the_script_is_not_taken_for_an_invalid_script()
     {
@@ -266,6 +281,47 @@ public class ScriptExecutorTests
     }
 
     [Fact]
+    public async Task Without_a_token_the_script_runs_on_the_default_task_scheduler_from_the_callers_thread()
+    {
+        var scheduler = new RecordingTaskScheduler();
+        var schedulerAtStart = "";
+        var scriptThread = 0;
+        var script = TestScripts.Compile<OrderContext, int>(
+            "Log(TaskScheduler.Current == TaskScheduler.Default ? \"default\" : \"other\");\nawait Task.Yield();\nreturn 1;");
+        var context = new OrderContext
+        {
+            Log = value =>
+            {
+                schedulerAtStart = value;
+                scriptThread = Environment.CurrentManagedThreadId;
+            },
+        };
+        var callerThread = 0;
+        var startedInsideCall = false;
+
+        var call = await Task.Factory.StartNew(
+            () =>
+            {
+                callerThread = Environment.CurrentManagedThreadId;
+                var running = ScriptExecutor.RunAsync<int>(script, context, CancellationToken.None);
+                startedInsideCall = scriptThread != 0;
+                return running;
+            },
+            CancellationToken.None,
+            TaskCreationOptions.None,
+            scheduler);
+
+        Assert.Equal(1, await call.WaitAsync(SignalTimeout));
+        Assert.True(startedInsideCall);
+        Assert.Equal(callerThread, scriptThread);
+        Assert.Equal("default", schedulerAtStart);
+
+        // The only work queued to the caller's scheduler is the task that made the call, none of the script's.
+        Assert.Equal(1, scheduler.Queued);
+        Assert.True(await Memory.WaitForNoScriptsAsync());
+    }
+
+    [Fact]
     public async Task An_abandoned_script_that_faults_later_has_its_exception_observed()
     {
         var fault = new WeakReference?[1];
@@ -452,5 +508,24 @@ public class ScriptExecutorTests
             Interlocked.Increment(ref posted);
             base.Send(d, state);
         }
+    }
+
+    // Counts the work queued to it and runs that work on the thread pool. It never runs work inline, so everything
+    // routed to it is counted.
+    private sealed class RecordingTaskScheduler : TaskScheduler
+    {
+        private int queued;
+
+        public int Queued => Volatile.Read(ref queued);
+
+        protected override void QueueTask(Task task)
+        {
+            Interlocked.Increment(ref queued);
+            ThreadPool.UnsafeQueueUserWorkItem(_ => TryExecuteTask(task), null);
+        }
+
+        protected override bool TryExecuteTaskInline(Task task, bool taskWasPreviouslyQueued) => false;
+
+        protected override IEnumerable<Task> GetScheduledTasks() => [];
     }
 }
