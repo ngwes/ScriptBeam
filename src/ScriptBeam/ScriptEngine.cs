@@ -46,6 +46,14 @@ public sealed class ScriptEngine
     /// Stops the wait for the script. The script itself is not stopped: it runs until it ends by itself.
     /// </param>
     /// <returns>The value the script returns, or <c>default(TResult)</c> when it returns nothing.</returns>
+    /// <remarks>
+    /// Argument and usage errors (<see cref="ArgumentNullException"/>, <see cref="ArgumentException"/> and
+    /// <see cref="InvalidOperationException"/>) are thrown by the call itself, before a task is returned. Every other
+    /// error comes through the returned task: <see cref="ScriptCompilationException"/>,
+    /// <see cref="ScriptCacheMismatchException"/>, <see cref="NotSupportedException"/> for a context or result type
+    /// whose assembly has no file, <see cref="OperationCanceledException"/>, and whatever the script or a delegate of
+    /// the context throws, unchanged.
+    /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="code"/> or <paramref name="context"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">
     /// <paramref name="code"/> is empty or white space, <paramref name="cacheKey"/> is empty,

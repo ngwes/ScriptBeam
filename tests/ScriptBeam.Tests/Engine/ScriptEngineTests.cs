@@ -110,6 +110,10 @@ public class ScriptEngineTests
         await Assert.ThrowsAsync<ArgumentNullException>(() => engine.RunAsync<OrderContext, int>("1", null!));
 
     [Fact]
+    public void Argument_errors_are_thrown_by_the_call_itself() =>
+        Assert.Throws<ArgumentNullException>(() => { _ = engine.RunAsync<OrderContext, int>("1", null!); });
+
+    [Fact]
     public async Task An_empty_cache_key_is_rejected()
     {
         var cached = new ScriptEngine(new ScriptEngineOptions { Cache = new RecordingCache() });
@@ -148,6 +152,7 @@ public class ScriptEngineTests
         Assert.Equal(2, error.Line);
         Assert.Equal(8, error.Column);
         Assert.Equal("CS0103", error.Id);
+        Assert.Contains("y", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
