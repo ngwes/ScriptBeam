@@ -1,19 +1,20 @@
 /*
- * ScriptBeam theme for Starlight: a beam of light in the dark.
+ * ScriptBeam's look for Starlight: a beam of light in the dark.
  *
- * A deep night-blue ground, one luminous cyan for structure, links and the current place, and a warm
- * amber kept for the few things that ask for attention (caution notes, highlighted text). The dark
- * theme is the default; the light theme keeps the same roles on a cool paper white. Every text
- * colour reaches WCAG AA (4.5:1) in both themes: `npm run check:contrast` verifies the main pairs,
- * which is why they are written as plain hex values.
+ * Night blue is the ground. A single luminous cyan draws the structure, the links and the reader's
+ * current position; warm amber is held back for the rare call to attention (caution notes, marked
+ * text). Dark is the default theme, and the light theme gives each colour the same job on a cool,
+ * paper-like white. Text colours meet WCAG AA (4.5:1) in both; `npm run check:contrast` measures
+ * the main pairs straight from this file, so those values stay written as plain hex.
  *
- * Fonts (self-hosted, loaded in astro.config.mjs): Plus Jakarta Sans for headings and text,
- * JetBrains Mono for code.
+ * Type: Plus Jakarta Sans for prose and headings, JetBrains Mono for code, both served by the site
+ * itself (astro.config.mjs loads the font faces).
  *
- * Starlight puts its own styles in cascade layers; this file is not layered, so it wins over them.
+ * Starlight declares its CSS inside @layer blocks. Rules outside any layer, like all of these, take
+ * precedence over layered ones whatever their specificity.
  */
 
-/* ---------- Tokens ---------- */
+/* ==== I. Type scale and shared measures ==================================================== */
 
 :root {
 	--sl-font: 'Plus Jakarta Sans';
@@ -26,9 +27,9 @@
 	--sl-text-h5: 1rem;
 	--sl-line-height-headings: 1.25;
 
-	--sb-radius: 0.5rem;
-	--sb-radius-sm: 0.3125rem;
-	--sb-ease: 160ms ease-out;
+	--beam-round: 0.5rem;
+	--beam-round-small: 0.3125rem;
+	--beam-fade: 160ms ease-out;
 }
 
 @media (min-width: 50em) {
@@ -39,7 +40,8 @@
 	}
 }
 
-/* Dark, the default */
+/* ==== II. Palette: night (default) ========================================================= */
+
 :root {
 	--sl-color-white: #f4f7fc;
 	--sl-color-gray-1: #e6ebf4;
@@ -68,7 +70,8 @@
 	--sl-color-hairline-shade: #1c263e;
 	--sl-color-backdrop-overlay: rgb(5 8 18 / 0.72);
 
-	/* Notes and tips follow the beam; caution is the amber; success and danger keep their meaning */
+	/* Notes and tips (Starlight's blue and purple slots) take the cyan, cautions the amber; success and
+	   danger keep green and red because those colours carry meaning */
 	--sl-color-blue-low: #0c2833;
 	--sl-color-blue: #5ad9ec;
 	--sl-color-blue-high: #b5f0f8;
@@ -89,21 +92,23 @@
 	--sl-shadow-md: 0 4px 16px rgb(0 0 0 / 0.4);
 	--sl-shadow-lg: 0 12px 40px rgb(0 0 0 / 0.5);
 
-	/* The beam: the luminous colour of rules and glows, and its halo */
-	--sb-beam: #5ad9ec;
-	--sb-beam-core: #d9fbff;
-	--sb-glow: rgb(90 217 236 / 0.45);
-	--sb-glow-soft: rgb(90 217 236 / 0.16);
-	--sb-haze: rgb(90 217 236 / 0.035);
-	--sb-amber: #f5b14c;
-	--sb-selection: rgb(90 217 236 / 0.26);
-	--sb-link-underline: rgb(90 217 236 / 0.42);
-	--sb-code-bg: #0e1629;
-	--sb-code-header: #0b1222;
-	--sb-code-frame: #223050;
+	/* The light itself: rules, halos and the faint haze across the page */
+	--beam-ray: #5ad9ec;
+	--beam-ray-core: #d9fbff;
+	--beam-halo: rgb(90 217 236 / 0.45);
+	--beam-halo-soft: rgb(90 217 236 / 0.16);
+	--beam-haze: rgb(90 217 236 / 0.035);
+	--beam-warm: #f5b14c;
+	--beam-selected-text: rgb(90 217 236 / 0.26);
+	--beam-link-line: rgb(90 217 236 / 0.42);
+	/* Code frames; the code-block themes in src/code-themes.mjs use the same ground colours */
+	--beam-code-ground: #0e1629;
+	--beam-code-titlebar: #0b1222;
+	--beam-code-edge: #223050;
 }
 
-/* Light */
+/* ==== III. Palette: paper (light) ========================================================== */
+
 :root[data-theme='light'] {
 	--sl-color-white: #0a1120;
 	--sl-color-gray-1: #141d2e;
@@ -152,27 +157,27 @@
 	--sl-shadow-md: 0 4px 14px rgb(10 17 32 / 0.08);
 	--sl-shadow-lg: 0 12px 36px rgb(10 17 32 / 0.12);
 
-	--sb-beam: #0098ad;
-	--sb-beam-core: #00707f;
-	--sb-glow: rgb(0 152 173 / 0.3);
-	--sb-glow-soft: rgb(0 112 127 / 0.14);
-	--sb-haze: rgb(0 152 173 / 0.03);
-	--sb-amber: #c77a00;
-	--sb-selection: rgb(0 152 173 / 0.2);
-	--sb-link-underline: rgb(0 112 127 / 0.4);
-	--sb-code-bg: #eef3f9;
-	--sb-code-header: #e4ebf5;
-	--sb-code-frame: #d3dbe7;
+	--beam-ray: #0098ad;
+	--beam-ray-core: #00707f;
+	--beam-halo: rgb(0 152 173 / 0.3);
+	--beam-halo-soft: rgb(0 112 127 / 0.14);
+	--beam-haze: rgb(0 152 173 / 0.03);
+	--beam-warm: #c77a00;
+	--beam-selected-text: rgb(0 152 173 / 0.2);
+	--beam-link-line: rgb(0 112 127 / 0.4);
+	--beam-code-ground: #eef3f9;
+	--beam-code-titlebar: #e4ebf5;
+	--beam-code-edge: #d3dbe7;
 }
 
-/* ---------- Page ---------- */
+/* ==== IV. The page as a whole ============================================================== */
 
-/* One faint diagonal beam across the page, fixed while the content scrolls */
+/* A wide, barely visible shaft of light crosses the window at an angle and stays put on scroll */
 body {
 	background-image: linear-gradient(
 		118deg,
 		transparent 0 52%,
-		var(--sb-haze) 60%,
+		var(--beam-haze) 60%,
 		transparent 70%
 	);
 	background-attachment: fixed;
@@ -181,23 +186,23 @@ body {
 }
 
 ::selection {
-	background-color: var(--sb-selection);
+	background-color: var(--beam-selected-text);
 }
 
-/* Keyboard focus: the accent outline with a restrained halo */
+/* Whatever holds keyboard focus gets a crisp cyan ring inside a faint glow */
 :focus-visible {
 	outline: 2px solid var(--sl-color-accent);
 	outline-offset: 2px;
-	box-shadow: 0 0 0 5px var(--sb-glow-soft);
+	box-shadow: 0 0 0 5px var(--beam-halo-soft);
 }
 
-/* ---------- Header ---------- */
+/* ==== V. Top bar =========================================================================== */
 
 header.header {
 	border-bottom-color: var(--sl-color-hairline);
 }
 
-/* The thin luminous rule under the header: bright where it starts, fading as it travels right */
+/* The bar's lower edge carries a hairline of light: strongest near the logo, gone by the far right */
 header.header::after {
 	content: '';
 	position: absolute;
@@ -208,12 +213,12 @@ header.header::after {
 	background: linear-gradient(
 		90deg,
 		transparent 0,
-		var(--sb-beam) 8%,
-		var(--sb-beam-core) 22%,
-		var(--sb-beam) 40%,
+		var(--beam-ray) 8%,
+		var(--beam-ray-core) 22%,
+		var(--beam-ray) 40%,
 		transparent 85%
 	);
-	box-shadow: 0 0 10px 0.5px var(--sb-glow);
+	box-shadow: 0 0 10px 0.5px var(--beam-halo);
 }
 :root[data-theme='light'] header.header::after {
 	box-shadow: none;
@@ -232,39 +237,39 @@ header.header::after {
 	width: auto;
 }
 
-/* The search box */
+/* Wide screens show a search field in the bar; it brightens its edge under the pointer */
 @media (min-width: 50rem) {
 	site-search button[data-open-modal] {
 		border: 1px solid var(--sl-color-hairline-light);
-		border-radius: var(--sb-radius);
+		border-radius: var(--beam-round);
 		background-color: var(--sl-color-gray-7);
 		color: var(--sl-color-gray-3);
 		transition:
-			border-color var(--sb-ease),
-			box-shadow var(--sb-ease);
+			border-color var(--beam-fade),
+			box-shadow var(--beam-fade);
 	}
 	site-search button[data-open-modal]:hover {
 		border-color: var(--sl-color-accent);
 		color: var(--sl-color-gray-2);
-		box-shadow: 0 0 0 3px var(--sb-glow-soft);
+		box-shadow: 0 0 0 3px var(--beam-halo-soft);
 	}
 	site-search button[data-open-modal] > kbd {
-		border-radius: var(--sb-radius-sm);
+		border-radius: var(--beam-round-small);
 		background-color: var(--sl-color-gray-6);
 		color: var(--sl-color-gray-3);
 	}
 }
 site-search dialog {
 	border: 1px solid var(--sl-color-hairline-light);
-	border-radius: var(--sb-radius);
+	border-radius: var(--beam-round);
 	background-color: var(--sl-color-black);
 }
 #starlight__search {
-	--pagefind-ui-border-radius: var(--sb-radius-sm);
+	--pagefind-ui-border-radius: var(--beam-round-small);
 	--pagefind-ui-border: var(--sl-color-hairline-light);
 }
 
-/* ---------- Type ---------- */
+/* ==== VI. Headings and running text ======================================================== */
 
 h1#_top {
 	font-weight: 800;
@@ -283,25 +288,25 @@ h1#_top {
 	font-weight: 600;
 }
 
-/* Every h2 sits on a hairline, with a short stretch of the beam where it starts */
+/* Under each h2 runs a hairline; its first few centimetres are lit in cyan */
 .sl-markdown-content .sl-heading-wrapper.level-h2 {
 	padding-bottom: 0.5rem;
 	background:
-		linear-gradient(90deg, var(--sb-beam), transparent) left bottom / 3.5rem 2px no-repeat,
+		linear-gradient(90deg, var(--beam-ray), transparent) left bottom / 3.5rem 2px no-repeat,
 		linear-gradient(var(--sl-color-hairline), var(--sl-color-hairline)) left bottom / 100% 1px no-repeat;
 }
 .sl-markdown-content :is(h1, h2, h3) code {
 	font-size: 0.85em;
 }
 
-/* Links: the accent, with an underline that brightens on hover */
+/* A link is cyan text over a half-tone underline, which turns solid and thicker under the pointer */
 .sl-markdown-content a:not(:where(.not-content *)) {
 	color: var(--sl-color-text-accent);
 	text-decoration-line: underline;
-	text-decoration-color: var(--sb-link-underline);
+	text-decoration-color: var(--beam-link-line);
 	text-decoration-thickness: 1px;
 	text-underline-offset: 0.22em;
-	transition: text-decoration-color var(--sb-ease);
+	transition: text-decoration-color var(--beam-fade);
 }
 .sl-markdown-content a:not(:where(.not-content *)):hover {
 	text-decoration-color: currentColor;
@@ -313,21 +318,21 @@ h1#_top {
 	font-weight: 700;
 }
 
-/* Highlighted text: one of the few places the amber appears */
+/* <mark> is one of the very few uses of the amber */
 .sl-markdown-content mark:not(:where(.not-content *)) {
 	padding-inline: 0.15em;
 	border-radius: 0.2em;
 	background-color: var(--sl-color-orange-low);
 	color: var(--sl-color-white);
-	box-shadow: inset 0 -2px 0 var(--sb-amber);
+	box-shadow: inset 0 -2px 0 var(--beam-warm);
 }
 
-/* ---------- Content ---------- */
+/* ==== VII. Inline code, rules, quotes, tables ============================================== */
 
 .sl-markdown-content code:not(:where(.not-content *)) {
 	padding: 0.125em 0.375em;
 	border: 1px solid var(--sl-color-hairline);
-	border-radius: var(--sb-radius-sm);
+	border-radius: var(--beam-round-small);
 	color: var(--sl-color-text);
 	font-size: 0.875em;
 }
@@ -359,8 +364,8 @@ h1#_top {
 .sl-markdown-content td:not(:where(.not-content *)) {
 	border-bottom: 1px solid var(--sl-color-hairline);
 }
-/* On a phone a wide table scrolls sideways; its last column, usually the prose, keeps a readable
- * width instead of wrapping word by word */
+/* Narrow screens scroll a wide table sideways. The right-most column, where descriptions usually
+ * sit, is given room so that its sentences do not break after every word. */
 @media (max-width: 50em) {
 	.sl-markdown-content td:last-child:not(:where(.not-content *)) {
 		min-width: 13rem;
@@ -368,29 +373,29 @@ h1#_top {
 }
 
 .sl-markdown-content img:not(:where(.not-content *)) {
-	border-radius: var(--sb-radius);
+	border-radius: var(--beam-round);
 }
 
-/* ---------- Code blocks (themed in ec.config.mjs and src/code-themes.mjs) ---------- */
+/* ==== VIII. Code frames (colours: ec.config.mjs and src/code-themes.mjs) ==================== */
 
 .expressive-code .frame {
-	transition: box-shadow var(--sb-ease);
+	transition: box-shadow var(--beam-fade);
 }
-/* Code shows the characters as typed: no ligature turns == or => into a single glyph */
+.expressive-code .frame:focus-within {
+	box-shadow: 0 0 0 3px var(--beam-halo-soft);
+}
+/* Characters appear exactly as typed: JetBrains Mono would otherwise fuse == or => into one glyph */
 .expressive-code pre,
 code,
 kbd {
 	font-variant-ligatures: none;
 }
-.expressive-code .frame:focus-within {
-	box-shadow: 0 0 0 3px var(--sb-glow-soft);
-}
 
-/* ---------- Asides ---------- */
+/* ==== IX. Notes, tips, cautions ============================================================ */
 
 .starlight-aside {
 	border-inline-start-width: 3px;
-	border-radius: 0 var(--sb-radius) var(--sb-radius) 0;
+	border-radius: 0 var(--beam-round) var(--beam-round) 0;
 	color: var(--sl-color-white);
 }
 .starlight-aside__title {
@@ -398,18 +403,18 @@ kbd {
 	letter-spacing: 0.01em;
 }
 
-/* ---------- Navigation ---------- */
+/* ==== X. Finding one's way: sidebar, outline, previous and next ============================ */
 
-/* Sidebar: the current page is lit by the beam (a bar of light and a fading wash) */
 .sidebar-content a {
-	border-radius: var(--sb-radius-sm);
+	border-radius: var(--beam-round-small);
 	transition:
-		color var(--sb-ease),
-		background-color var(--sb-ease);
+		color var(--beam-fade),
+		background-color var(--beam-fade);
 }
 .sidebar-content a:hover {
 	color: var(--sl-color-white);
 }
+/* The page being read sits in the beam: a thin cyan edge on its left, a wash that dies out to the right */
 .sidebar-content a[aria-current='page'],
 .sidebar-content a[aria-current='page']:hover,
 .sidebar-content a[aria-current='page']:focus {
@@ -417,9 +422,9 @@ kbd {
 	font-weight: 600;
 	background: linear-gradient(90deg, var(--sl-color-accent-low), transparent 95%);
 	box-shadow:
-		inset 2px 0 0 var(--sb-beam),
-		inset 10px 0 10px -10px var(--sb-glow);
-	border-radius: 0 var(--sb-radius-sm) var(--sb-radius-sm) 0;
+		inset 2px 0 0 var(--beam-ray),
+		inset 10px 0 10px -10px var(--beam-halo);
+	border-radius: 0 var(--beam-round-small) var(--beam-round-small) 0;
 }
 .sidebar-content .group-label .large {
 	color: var(--sl-color-white);
@@ -429,7 +434,7 @@ kbd {
 	text-transform: uppercase;
 }
 
-/* "On this page": the current heading takes the accent */
+/* The page outline on the right (or in the drop-down on phones) marks the section in view in cyan */
 starlight-toc h2,
 mobile-starlight-toc .toggle {
 	color: var(--sl-color-white);
@@ -441,25 +446,25 @@ mobile-starlight-toc a[aria-current='true'] {
 	font-weight: 600;
 }
 
-/* Previous and next */
 .pagination-links a {
 	border: 1px solid var(--sl-color-hairline-light);
-	border-radius: var(--sb-radius);
+	border-radius: var(--beam-round);
 	box-shadow: none;
 	transition:
-		border-color var(--sb-ease),
-		box-shadow var(--sb-ease);
+		border-color var(--beam-fade),
+		box-shadow var(--beam-fade);
 }
 .pagination-links a:hover {
 	border-color: var(--sl-color-accent);
-	box-shadow: 0 0 0 3px var(--sb-glow-soft);
+	box-shadow: 0 0 0 3px var(--beam-halo-soft);
 }
 .pagination-links .link-title {
 	color: var(--sl-color-white);
 	font-weight: 600;
 }
 
-/* The menu button of the phone layout: a quiet button that lights up while the menu is open */
+/* On phones the sidebar opens from a round button in the bar. Starlight paints it as a bright
+ * disc; here it stays dim until the sidebar is open, and then lights up. */
 .sl-menu-button {
 	border: 1px solid var(--sl-color-hairline-light);
 	background-color: var(--sl-color-gray-6);
@@ -470,18 +475,21 @@ mobile-starlight-toc a[aria-current='true'] {
 	border-color: var(--sl-color-accent);
 	background-color: var(--sl-color-accent-low);
 	color: var(--sl-color-text-accent);
-	box-shadow: 0 0 0 3px var(--sb-glow-soft);
+	box-shadow: 0 0 0 3px var(--beam-halo-soft);
 }
 
-/* Starlight components the content may use later */
+/* Cards, link cards, file trees and badges are not used by the README today; they get the same
+ * rounded corners in case it starts to */
 .card,
 .sl-link-card,
 starlight-file-tree {
-	border-radius: var(--sb-radius);
+	border-radius: var(--beam-round);
 }
 .sl-badge {
-	border-radius: var(--sb-radius-sm);
+	border-radius: var(--beam-round-small);
 }
+
+/* ==== XI. Reduced motion and print ========================================================= */
 
 @media (prefers-reduced-motion: reduce) {
 	*,

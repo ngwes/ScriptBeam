@@ -1,8 +1,9 @@
-// Syntax highlighting for the code blocks, in ScriptBeam's colours.
+// Token colours of ScriptBeam's code blocks, one set per theme.
 //
-// Keywords carry the cyan of the beam, strings the warm amber, types a cool blue and constants a
-// soft violet; method names are the brightest text and comments recede. Each colour reaches at
-// least 5:1 on its background (and stays above 4.5:1 on a highlighted line), in both themes.
+// C# keywords take the beam's cyan and string literals the amber; type names are a cool blue,
+// numbers and other constants a soft violet. Method names are the brightest ink and comments step
+// back in muted italics. Measured against each block's ground, no colour falls below 5:1, and on a
+// marked line none falls below 4.5:1.
 import { ExpressiveCodeTheme } from '@astrojs/starlight/expressive-code';
 
 const theme = ({ name, type, bg, fg, c }) =>
@@ -90,7 +91,7 @@ const theme = ({ name, type, bg, fg, c }) =>
 		],
 	});
 
-// Dark: on the night blue of the code frames
+// Night variant; bg equals --beam-code-ground of the dark palette
 export const scriptBeamDark = theme({
 	name: 'scriptbeam-dark',
 	type: 'dark',
@@ -111,7 +112,7 @@ export const scriptBeamDark = theme({
 	},
 });
 
-// Light: on a cool paper tint
+// Paper variant; bg equals --beam-code-ground of the light palette
 export const scriptBeamLight = theme({
 	name: 'scriptbeam-light',
 	type: 'light',
