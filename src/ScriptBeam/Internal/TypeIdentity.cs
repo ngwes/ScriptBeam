@@ -6,5 +6,11 @@ namespace ScriptBeam.Internal;
 /// </summary>
 internal static class TypeIdentity
 {
-    public static string Of(Type type) => throw new NotImplementedException();
+    public static string Of(Type type) => $"{Name(type)}, {type.Assembly.GetName().Name}";
+
+    private static string Name(Type type) =>
+        type.IsArray ? $"{Name(type.GetElementType()!)}[{new string(',', type.GetArrayRank() - 1)}]"
+        : type.IsConstructedGenericType
+            ? $"{type.GetGenericTypeDefinition().FullName}[[{string.Join("],[", type.GetGenericArguments().Select(Of))}]]"
+        : type.FullName ?? type.Name;
 }
