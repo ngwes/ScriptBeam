@@ -78,15 +78,61 @@ public sealed class ScriptEngine
         EnsureVisible(typeof(TContext), nameof(TContext));
         EnsureVisible(typeof(TResult), nameof(TResult));
 
-        return RunCoreAsync<TResult>(code, context, typeof(TContext), cancellationToken);
+        return RunCoreAsync<TResult>(code, context, typeof(TContext), cacheKey, cancellationToken);
     }
 
-    private async Task<TResult> RunCoreAsync<TResult>(string code, object context, Type contextType, CancellationToken cancellationToken)
+    // The compiled script and the cache entry live only in the locals of this call: the engine keeps nothing of a
+    // script between calls.
+    private async Task<TResult> RunCoreAsync<TResult>(
+        string code,
+        object context,
+        Type contextType,
+        string? cacheKey,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var script = compiler.Compile(code, contextType, typeof(TResult), cancellationToken);
-        return await ScriptExecutor.RunAsync<TResult>(script, context, cancellationToken).ConfigureAwait(false);
+        var resultType = typeof(TResult);
+        if (cacheKey is null)
+        {
+            var script = compiler.Compile(code, contextType, resultType, cancellationToken);
+            return await ScriptExecutor.RunAsync<TResult>(script, context, cancellationToken).ConfigureAwait(false);
+        }
+
+        var contextId = TypeIdentity.Of(contextType);
+        var resultId = TypeIdentity.Of(resultType);
+
+        // A failed read is not followed by a write in the same call.
+        var (entry, readFailed) = await cache!.TryGetAsync(cacheKey, cancellationToken).ConfigureAwait(false);
+        if (entry is null)
+        {
+            entry = new CacheEntry(contextId, resultId, compiler.Compile(code, contextType, resultType, cancellationToken));
+            if (!readFailed)
+            {
+                await cache.SetAsync(cacheKey, entry, cancellationToken).ConfigureAwait(false);
+            }
+
+            return await ScriptExecutor.RunAsync<TResult>(entry.Script, context, cancellationToken).ConfigureAwait(false);
+        }
+
+        // The stored script is run as it is: the text of this call is neither compiled nor compared.
+        if (entry.ContextTypeId != contextId || entry.ResultTypeId != resultId)
+        {
+            throw new ScriptCacheMismatchException(cacheKey, entry.ContextTypeId, entry.ResultTypeId, contextId, resultId);
+        }
+
+        try
+        {
+            return await ScriptExecutor.RunAsync<TResult>(entry.Script, context, cancellationToken).ConfigureAwait(false);
+        }
+        catch (InvalidCompiledScriptException)
+        {
+            // The stored bytes do not load or lack their entry point: the entry is unreadable, so it is replaced.
+        }
+
+        entry = new CacheEntry(contextId, resultId, compiler.Compile(code, contextType, resultType, cancellationToken));
+        await cache.SetAsync(cacheKey, entry, cancellationToken).ConfigureAwait(false);
+        return await ScriptExecutor.RunAsync<TResult>(entry.Script, context, cancellationToken).ConfigureAwait(false);
     }
 
     private static void EnsureVisible(Type type, string typeParameterName)
