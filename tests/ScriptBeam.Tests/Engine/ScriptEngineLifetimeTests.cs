@@ -55,6 +55,39 @@ public class ScriptEngineLifetimeTests
     }
 
     [Fact]
+    public async Task Nothing_stays_loaded_after_an_unreadable_stored_entry_is_compiled_again()
+    {
+        var cache = new RecordingCache();
+        var broken = new CacheEntry(
+            TypeIdentity.Of(typeof(OrderContext)),
+            TypeIdentity.Of(typeof(decimal)),
+            TestScripts.Compile<OrderContext, decimal>("Order.Total * 2") with { Assembly = [1, 2, 3] });
+        cache.Seed("k", CacheEntrySerializer.Serialize(broken));
+        var engine = new ScriptEngine(new ScriptEngineOptions { Cache = cache });
+
+        Assert.Equal(20m, await RunDoubledAsync(engine, "k", cancellable: false));
+
+        Assert.Equal(1, cache.Sets);
+        Assert.True(await Memory.WaitForNoScriptsAsync());
+    }
+
+    [Fact]
+    public async Task Nothing_stays_loaded_after_a_stored_script_that_throws()
+    {
+        var cache = new RecordingCache();
+        var engine = new ScriptEngine(new ScriptEngineOptions { Cache = cache, EmitDebugInformation = true });
+        const string Code = "var a = 1;\nthrow new InvalidOperationException(\"boom\");";
+
+        var first = await Thrown.CaptureAsync(() => engine.RunAsync<OrderContext, int>(Code, new OrderContext(), "k"));
+        var second = await Thrown.CaptureAsync(() => engine.RunAsync<OrderContext, int>(Code, new OrderContext(), "k"));
+
+        Assert.Equal("boom", first.Message);
+        Assert.Equal("boom", second.Message);
+        Assert.Equal(1, cache.Sets);
+        Assert.True(await Memory.WaitForNoScriptsAsync());
+    }
+
+    [Fact]
     public async Task A_cancelled_call_leaves_the_script_loaded_until_it_ends()
     {
         var release = new TaskCompletionSource();
