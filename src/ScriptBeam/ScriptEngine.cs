@@ -1,0 +1,66 @@
+using ScriptBeam.Internal;
+
+namespace ScriptBeam;
+
+/// <summary>
+/// Runs C# script text against a context object. Every call loads the compiled script into its own collectible
+/// load context and unloads it when the script ends, so the compiled code can always be released.
+/// </summary>
+/// <remarks>
+/// An engine is safe to use from many threads and is meant to live as long as the application.
+/// </remarks>
+public sealed class ScriptEngine
+{
+    private readonly ScriptCompiler compiler;
+    private readonly ScriptCache? cache;
+
+    /// <summary>
+    /// Creates an engine. The options are read now; later changes to them have no effect on this engine.
+    /// </summary>
+    /// <param name="options">The settings of the engine, or <see langword="null"/> for the defaults.</param>
+    public ScriptEngine(ScriptEngineOptions? options = null)
+    {
+        options ??= new ScriptEngineOptions();
+        var references = options.References.ToArray();
+        var imports = options.Imports.ToArray();
+
+        compiler = new ScriptCompiler(new ReferenceSet(references), imports, options.EmitDebugInformation);
+        cache = options.Cache is null
+            ? null
+            : new ScriptCache(options.Cache, options.CacheEntryOptions, options.OnCacheError, options.CacheTimeout);
+    }
+
+    /// <summary>
+    /// Compiles and runs a script, or runs the compiled script stored in the cache under <paramref name="cacheKey"/>.
+    /// The script sees the public members of <paramref name="context"/> by name.
+    /// </summary>
+    /// <typeparam name="TContext">The type of the context object. It must be visible outside its assembly.</typeparam>
+    /// <typeparam name="TResult">The type of the result. It must be visible outside its assembly.</typeparam>
+    /// <param name="code">The text of the script: an expression, or statements with <c>return</c>; it may use <c>await</c>.</param>
+    /// <param name="context">The object whose public members the script uses.</param>
+    /// <param name="cacheKey">
+    /// The key under which the compiled script is read from and written to <see cref="ScriptEngineOptions.Cache"/>,
+    /// or <see langword="null"/> to compile without touching the cache. When an entry exists, the text is neither compiled nor compared.
+    /// </param>
+    /// <param name="cancellationToken">
+    /// Stops the wait for the script. The script itself is not stopped: it runs until it ends by itself.
+    /// </param>
+    /// <returns>The value the script returns, or <c>default(TResult)</c> when it returns nothing.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="code"/> or <paramref name="context"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="code"/> is empty or white space, <paramref name="cacheKey"/> is empty,
+    /// or <typeparamref name="TContext"/> or <typeparamref name="TResult"/> is not visible outside its assembly.
+    /// </exception>
+    /// <exception cref="InvalidOperationException"><paramref name="cacheKey"/> is given and no cache is configured.</exception>
+    /// <exception cref="NotSupportedException">The assembly of the context or result type has no file on disk.</exception>
+    /// <exception cref="ScriptCompilationException">The script does not compile.</exception>
+    /// <exception cref="ScriptCacheMismatchException">The cache entry was compiled for other context or result types.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    public Task<TResult> RunAsync<TContext, TResult>(
+        string code,
+        TContext context,
+        string? cacheKey = null,
+        CancellationToken cancellationToken = default)
+        where TContext : class
+        => throw new NotImplementedException();
+}
