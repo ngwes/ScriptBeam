@@ -11,9 +11,11 @@ namespace ScriptBeam.Internal;
 internal sealed class ReferenceSet
 {
     // One reference per file for the whole process: the memory is bounded by the number of distinct assemblies.
-    private static readonly ConcurrentDictionary<string, MetadataReference> ByPath = new(StringComparer.OrdinalIgnoreCase);
+    // The Lazy makes sure each file is read once, even when several compilations ask for it at the same time.
+    private static readonly ConcurrentDictionary<string, Lazy<MetadataReference>> ByPath = new(StringComparer.OrdinalIgnoreCase);
 
-    private static readonly Lazy<string[]> FrameworkPaths = new(FindFrameworkPaths);
+    // PublicationOnly does not keep a failure, so every later call reports it again with its own message.
+    private static readonly Lazy<string[]> FrameworkPaths = new(FindFrameworkPaths, LazyThreadSafetyMode.PublicationOnly);
 
     private readonly string[] basePaths;
 
@@ -36,8 +38,20 @@ internal sealed class ReferenceSet
             .ToArray();
     }
 
-    private static MetadataReference Get(string path) =>
-        ByPath.GetOrAdd(path, static p => MetadataReference.CreateFromFile(p));
+    private static MetadataReference Get(string path)
+    {
+        var reference = ByPath.GetOrAdd(path, static p => new Lazy<MetadataReference>(() => MetadataReference.CreateFromFile(p)));
+        try
+        {
+            return reference.Value;
+        }
+        catch
+        {
+            // A file that could not be read is tried again by the next compilation that needs it.
+            ByPath.TryRemove(new KeyValuePair<string, Lazy<MetadataReference>>(path, reference));
+            throw;
+        }
+    }
 
     private static void AddAssembliesOf(Type type, List<string> paths)
     {
@@ -74,7 +88,9 @@ internal sealed class ReferenceSet
         var folder = Path.GetDirectoryName(typeof(object).Assembly.Location);
         if (string.IsNullOrEmpty(folder) || AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") is not string trusted)
         {
-            return [];
+            throw new NotSupportedException(
+                $"The assembly '{typeof(object).Assembly.GetName().Name}' has no file on disk, or the list of trusted platform assemblies is missing. " +
+                "ScriptBeam needs the assemblies of the .NET framework as files on disk, which a single-file publish does not provide.");
         }
 
         return trusted
