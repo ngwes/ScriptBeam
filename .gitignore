@@ -1,0 +1,11 @@
+bin/
+obj/
+artifacts/
+*.user
+.vs/
+TestResults/
+*.nupkg
+# Design and planning notes that stay on one machine
+docs/superpowers/
+# Local Claude Code settings; never committed
+.claude/
