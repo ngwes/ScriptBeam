@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ScriptBeam/ScriptBeam.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ScriptBeam.Tests/ScriptBeam.Tests.csproj" />
+  </Folder>
+</Solution>
