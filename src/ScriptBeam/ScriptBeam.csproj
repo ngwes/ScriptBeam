@@ -5,6 +5,22 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
 
+  <PropertyGroup>
+    <PackageId>ScriptBeam</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>ngwes</Authors>
+    <Description>Runs C# script text against a context object and returns a typed result, with compiled code that can always be unloaded and an optional distributed cache of compiled scripts.</Description>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <RepositoryUrl>https://github.com/ngwes/ScriptBeam</RepositoryUrl>
+    <PackageProjectUrl>https://ngwes.github.io/ScriptBeam/</PackageProjectUrl>
+    <PackageTags>scripting;roslyn;csharp;dynamic;unloadable</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" Visible="false" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
     <PackageReference Include="Microsoft.Extensions.Caching.Abstractions" Version="10.0.15" />
