@@ -49,11 +49,7 @@ The host gives it a context object and asks for a `decimal`:
 using ScriptBeam;
 
 // One engine for the whole application.
-var engine = new ScriptEngine(new ScriptEngineOptions
-{
-    // Assemblies the script may use besides .NET itself and the assemblies of the context and result types.
-    References = { typeof(Order).Assembly },
-});
+var engine = new ScriptEngine();
 
 string script = await File.ReadAllTextAsync("rules/discount.csx");
 
@@ -86,11 +82,13 @@ public class Customer
 }
 ```
 
-The first type argument of `RunAsync` is the context type, the second the result type. The other sections reuse this engine, these types and this context.
+The first type argument of `RunAsync` is the context type, the second the result type. The engine needs no options here: the assemblies that declare the context and result types are referenced automatically, and `Order` and `Customer` are declared in the same assembly as the context. When they are not, see [References and imports](#references-and-imports).
+
+The other sections reuse this script, these types and this context. The context class gains members along the way: the delegates `RateFor`, `IsBlockedAsync` and `Log` in [The context object](#the-context-object), and the token `Cancellation` in [Cancellation](#cancellation). Each example that uses one of them says so.
 
 ## Writing scripts
 
-A script is either a single expression, whose value is the result, or a sequence of statements that ends with `return`. It may use `await` anywhere:
+A script is a single expression, whose value is the result, or a sequence of statements. In a sequence, `return` ends the script with its value. A script may use `await` anywhere:
 
 <!-- script: script-statements -->
 ```csharp
@@ -110,13 +108,23 @@ decimal RateIn(string country) => country switch
 return Math.Round(Order.Total * RateIn(Customer.Country), 2);
 ```
 
-For an order of 1200 from Italy by a customer who is not blocked, it returns 120.00. `IsBlockedAsync` is a delegate that the host puts in the context; [The context object](#the-context-object) shows how.
+For an order of 1200 from Italy by a customer who is not blocked, it returns 120.00. `IsBlockedAsync` is a delegate that the host adds to the context; [The context object](#the-context-object) shows how.
+
+A sequence of statements can also end with an expression without a semicolon instead of a `return`; the value of that expression is the result:
+
+<!-- script: script-final-expression -->
+```csharp
+var rate = Customer.Country == "IT" ? 0.10m : 0.05m;
+Order.Total * rate
+```
+
+For the quick start's order of 1200 from Italy, it returns 120.00.
 
 The rules:
 
 - **Context members by name.** The script reads `Order`, not `context.Order`. It sees the public members of the context only.
 - **The result** is converted to the result type with the usual C# implicit conversions: `1` is fine for a `decimal`, `"text"` for an `int` is the compile error `CS0029`. `return null;` is allowed when the result type accepts null.
-- **No result.** A script that ends without `return` and whose last statement is not an expression returns `default` of the result type: `0`, `false`, `null`.
+- **No result.** A script that reaches its end without a `return`, and whose last statement is not an expression, returns `default` of the result type: `0`, `false`, `null`.
 - **`await`** works at the top level of the script. The call completes when the script's task does.
 - **Declarations.** A script may declare local functions, as above, and classes of its own. Returning an instance of a class the script declares keeps the script's code loaded; see [Memory and lifetime](#memory-and-lifetime).
 - **Namespaces.** `System`, `System.Collections.Generic`, `System.Linq` and `System.Threading.Tasks` are imported. A script can add its own `using` lines at the top, and the host can change the list for every script; see [References and imports](#references-and-imports).
@@ -148,7 +156,9 @@ A result type that is not visible outside its assembly (an `internal` class, a p
 
 ## The context object
 
-The context is an ordinary object of a class you write. Its data is what the script reads; its delegates are what the script can do. A delegate member (`Func`, `Action` or a delegate type of your own) is called from the script like a method, and awaited when it returns a task. This is how the host hands capabilities to scripts (a lookup, a database query, a log) without ScriptBeam knowing about them:
+The context is an ordinary object of a class you write. Its data is what the script reads; its delegates are what the script can do. A delegate member (`Func`, `Action` or a delegate type of your own) is called from the script like a method, and awaited when it returns a task. This is how the host hands capabilities to scripts (a lookup, a database query, a log) without ScriptBeam knowing about them.
+
+Here the quick start's `DiscountContext` gains three delegates, `RateFor`, `IsBlockedAsync` and `Log`:
 
 <!-- example: context-delegates -->
 ```csharp
@@ -201,7 +211,7 @@ The engine keeps no reference to the context after the call. The same context ob
 
 ## Caching
 
-Compiling is the expensive part of a call. Give the engine an `IDistributedCache` and pass a cache key, and the compiled code is stored under that key: later calls with the key, in this process or in any other process that shares the cache, run the stored code without compiling.
+Compiling is the expensive part of a call. Give the engine an `IDistributedCache` and pass a cache key, and the compiled code is stored under that key: later calls with the key, in this process or in any other process that shares the cache, run the stored code without compiling. The examples of this section use the quick start's script and context.
 
 <!-- example: caching -->
 ```csharp
@@ -219,7 +229,7 @@ decimal second = await engine.RunAsync<DiscountContext, decimal>(script, context
 
 Without a cache key the cache is not touched. Passing a key to an engine that has no cache throws an `InvalidOperationException`; an empty key throws an `ArgumentException`.
 
-On one machine (.NET 10.0.12, short scripts), compiling took about 37 ms, while loading stored code, running it and unloading it took about 3.6 ms. Measure with your own scripts; these are orders of magnitude, not guarantees.
+Measured on one machine (.NET 10.0.12, Windows, a two-line script, averages after a warm-up): a call that compiles and runs a new script took about 66 ms, and a call that reads the compiled code from an in-process cache, loads it, runs it and unloads it took about 6.4 ms. A remote cache adds its own round trip. Measure with your own scripts; these figures describe that machine, not a promise.
 
 ### The key is yours, and it must change when the script does
 
@@ -238,7 +248,13 @@ await engine.RunAsync<DiscountContext, decimal>("Order.Total * 0.20m", context, 
 
 A version number kept next to the script works, and so does a hash of the text, such as `"discount:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(script)))`.
 
-The key should also change when **your own types** change. An entry records the context and result types by full name and assembly name, without the assembly version, so that a new build of your application can still use the entries of the previous one. The flip side is that an entry compiled against an older version of your assemblies is not detected. If the current types are compatible, the entry works. If a member the script uses has gone or changed, .NET throws its own exception while the script runs (`MissingMethodException`, `FileLoadException` and the like) and it reaches the caller unchanged. The typical case is a rolling deployment or a rollback with keys that carry no version: put a version of your context contract in the key, for example `"discount:v1:context-3"`.
+The key should also change when **your own types** change. An entry records the context and result types by full name and assembly name, without the assembly version, so that a new build of your application can still use the entries of the previous one. The flip side is that an entry compiled against another version of your assemblies is not detected as such. What happens then depends on when .NET notices the difference:
+
+- If the current types are compatible with the stored code, the entry works.
+- If loading the stored code or locating its entry point fails (a `FileLoadException` or a `TypeLoadException` at that stage), the entry counts as unreadable: the text passed to this call is compiled, the entry is overwritten, and the call succeeds. This is not a cache failure, so `OnCacheError` is not called.
+- If the difference shows only while the script runs, for example a `MissingMethodException` because a member the script uses has gone, that exception reaches the caller unchanged and the entry stays in the cache.
+
+The typical case is a rolling deployment or a rollback with keys that carry no version: put a version of your context contract in the key, for example `"discount:v1:context-3"`.
 
 ### Other types under the same key
 
@@ -281,13 +297,14 @@ decimal discount = await engine.RunAsync<DiscountContext, decimal>(script, conte
 The details:
 
 - `CacheTimeout` is one second by default. `Timeout.InfiniteTimeSpan` waits without limit. A timed-out operation is reported as a `TimeoutException`; it is left to finish in the background and its outcome is ignored.
+- **What a dead cache costs.** While the backend does not answer, every call with a key waits up to `CacheTimeout` on the read before it compiles, so up to one second per call with the default, on top of the compilation. A backend that fails at once (a refused connection, for instance) costs only the compilation. If the read answers but the write hangs, the call waits up to `CacheTimeout` again on the write. Choose the timeout from that: long enough for the slowest answers of a healthy cache, short enough to be paid on every call while the cache is down.
 - Without `OnCacheError`, failures are dropped silently, so a dead cache goes unnoticed: set it. An exception thrown by `OnCacheError` itself is ignored.
 - After a failed read, the call does not try to write.
 - Cancelling the caller's token is not a cache failure: the call throws `OperationCanceledException`.
 - An entry that cannot be read (unknown format, damaged bytes, code that does not load) counts as missing: the script is compiled and the entry overwritten.
 - Two calls that miss the same key at the same time both compile and both write; the last write wins.
 - `CacheEntryOptions` is passed to every write, for example to set an expiry.
-- An entry holds the compiled assembly, plus its debug information if the engine that wrote it had `EmitDebugInformation` on. It is used as it is by any engine, whatever that engine's own setting.
+- An entry holds the compiled assembly, and its debug information when there is some; [Debug information and the cache](#debug-information-and-the-cache) explains how that combines with each engine's setting.
 
 ### Wiring a distributed cache
 
@@ -306,7 +323,6 @@ builder.Services.AddSingleton(services =>
     var logger = services.GetRequiredService<ILogger<ScriptEngine>>();
     return new ScriptEngine(new ScriptEngineOptions
     {
-        References = { typeof(Order).Assembly },
         Cache = services.GetRequiredService<IDistributedCache>(),
         CacheEntryOptions = new DistributedCacheEntryOptions { SlidingExpiration = TimeSpan.FromDays(30) },
         OnCacheError = error => logger.LogWarning(error, "Script cache unavailable"),
@@ -320,17 +336,17 @@ Whoever can write to the cache can run code in your process; see [Security](#sec
 
 ScriptBeam guarantees two things:
 
-- After every execution, the script's code can be unloaded, and it is unloaded at the next garbage collection.
+- After every execution, the script's code can be unloaded. Its load context is unloaded as soon as the script ends, and the garbage collector frees the code once nothing references it any more, which can take more than one collection.
 - The number of assemblies and of load contexts in the process does not grow with the number of executions or of distinct scripts.
 
 The test suite checks this by counting the script assemblies still loaded after forced garbage collections. You get the guarantee as long as nothing keeps a script's code alive. Things to know:
 
-- **Unloading waits for the garbage collector.** It is not immediate. In one measurement (.NET 10.0.12, one machine, short scripts), 3000 executions in a row without a forced collection left up to about 1350 script assemblies waiting to be collected and took the process from 56 to 85 MB; one collection brought it back to 58 MB. In another run on that machine, compiling 500 and then up to 3000 distinct scripts, process memory stayed flat at about 120 MB. These figures describe that machine, not a promise.
+- **Unloading waits for the garbage collector.** It is not immediate: unloaded code stays in memory until the collector gets to it, which it does on its own schedule. Measured on one machine (.NET 10.0.12, Windows, two-line scripts, no forced collection during the run): over 1200 calls, each compiling and running a new script, at most 23 script assemblies were waiting to be collected at any time, and the process's private memory went from 85 MB to a peak of 116 MB; after a forced collection no script assembly was left and private memory was 106 MB. In a second run, of 1400 new scripts in four rounds with a forced collection after each, private memory after each round stayed between 101 and 110 MB. These figures describe that machine, not a promise.
 - **A result that holds script code keeps it loaded.** If the returned value holds something defined inside the script, such as a lambda or an instance of a class the script declares, the code stays loaded for as long as you hold that value. Return data: numbers, strings, your own types.
-- **A held exception keeps script code loaded.** An exception thrown by a script references the script's code through its stack trace. Keeping the exception object (in a log buffer, in a faulted task you store) keeps that script loaded until it is dropped. Log the text of the exception, not the object.
+- **A held exception keeps script code loaded.** An exception thrown by a script references the script's code through its stack trace. Keeping the exception object keeps that script loaded until it is dropped: a faulted task you store, a list of recent errors, or a logger that buffers the objects it receives and formats them later. Log the text of the exception (`ex.ToString()`), not the object.
 - **Background work keeps script code loaded.** A script that starts work it does not await (a task, a timer) or subscribes to a static event keeps its own code loaded for as long as that work or subscription lives. ScriptBeam does not track or stop it.
 - **A cancelled call does not unload a running script.** Cancelling stops the wait, not the script; its code stays loaded until it ends. See [Cancellation](#cancellation).
-- **The framework's metadata is read once.** The metadata references of the .NET framework assemblies are read on the first compilation and kept for the life of the process: a fixed cost, in the order of tens of megabytes, that does not grow with scripts or executions. The same holds for each assembly in `References` and for the assemblies of your context and result types: one copy each.
+- **The first compilation has a fixed cost.** It loads the compiler and reads the metadata of the .NET framework assemblies, which are kept for the life of the process. On the machine above, in a process that did nothing else, the first call added about 84 MB of private memory (from 8 to 92 MB), and the second call about 1.5 MB more; the cost does not grow with scripts or executions. The metadata of each assembly in `References` and of the assemblies of your context and result types is also read once and kept.
 
 ## Errors
 
@@ -415,11 +431,12 @@ Other details:
 
 - A token that is already cancelled stops the call before anything else happens: no cache read, no compilation.
 - The token is also passed to the compilation and to the cache operations.
-- **Where the script runs.** With a token that can be cancelled, the script starts on the thread pool, so that a script or a delegate that blocks synchronously cannot keep the call from stopping its wait. With no token (or one that cannot be cancelled), the script starts on the caller's thread. In both cases, whatever follows the script's first `await` continues on the thread pool, never on the caller's synchronization context. A delegate that must run on a particular thread, such as a UI thread, has to marshal there itself.
+- **Where the script runs.** With a token that can be cancelled, the script starts on the thread pool, so that a script or a delegate that blocks synchronously cannot keep the call from stopping its wait. With no token (or one that cannot be cancelled), the script starts within the call itself: on the caller's thread when no cache key is given or the cache answers at once, or on a thread-pool thread when an asynchronous cache operation ran before it. In every case the script runs without the caller's synchronization context, so its continuations never go back to it: after an `await` that actually waits, the script usually continues on the thread pool. A delegate of the context that must run on a particular thread, such as a UI thread, has to marshal there itself.
+- **Where the compilation runs.** Compiling happens inside the call to `RunAsync`, on the thread that makes the call, with or without a token; only after a cache read that did not complete at once does it run on a thread-pool thread. A call that has to compile therefore holds its caller's thread for the whole compilation: to compile several scripts in parallel, or to keep a UI thread free, start each call with `Task.Run`.
 
 ## Debug information
 
-By default, scripts are compiled without debug information, and the stack trace of an exception thrown by a script has no line numbers for the script's frames. Set `EmitDebugInformation` to get them. With this script:
+By default, scripts are compiled without debug information, and the stack trace of an exception thrown by a script has no line numbers for the script's frames. Set `EmitDebugInformation` to get them. With this script, which uses the `RateFor` delegate of [The context object](#the-context-object):
 
 <!-- script: debug-information-script -->
 ```csharp
@@ -444,14 +461,17 @@ try
 }
 catch (InvalidOperationException ex)
 {
-    logger.LogError(ex, "The discount script failed");
-    // The stack trace contains: at Script.<<Initialize>>d__0.MoveNext() in script.csx:line 4
+    // Log the text, not the exception object: a held exception keeps the script's code loaded.
+    logger.LogError("The discount script failed: {Error}", ex.ToString());
+    // The text contains: at Script.<<Initialize>>d__0.MoveNext() in script.csx:line 4
 }
 ```
 
 The script is always named `script.csx`. Scripts are compiled with optimizations, so for an exception thrown from inside an expression the line can be that of a neighbouring statement; a `throw` statement is reported on its own line.
 
-The setting affects compilation only. A cache entry carries debug information if the engine that compiled it had the setting on, and any engine runs it as it is.
+### Debug information and the cache
+
+The setting affects compilation only. A cache entry carries debug information if the engine that compiled it had the setting on, and any engine runs it as it is, whatever that engine's own setting.
 
 ## References and imports
 
@@ -468,10 +488,17 @@ Nothing else, even if the application has it loaded. The point is a predictable 
 var context = new PricingContext { Order = new Order { Total = 1200m } };
 
 var engine = new ScriptEngine();
-await engine.RunAsync<PricingContext, decimal>("Order.Total * Settings.Value.Rate", context);
-// ScriptCompilationException: CS0012 The type 'IOptions<>' is defined in an assembly that is not referenced.
-// You must add a reference to assembly 'Microsoft.Extensions.Options, Version=10.0.0.0, ...'.
+try
+{
+    await engine.RunAsync<PricingContext, decimal>("Order.Total * Settings.Value.Rate", context);
+}
+catch (ScriptCompilationException ex)
+{
+    // ex.Errors holds CS0012: The type 'IOptions<>' is defined in an assembly that is not referenced.
+    // You must add a reference to assembly 'Microsoft.Extensions.Options, Version=10.0.0.0, ...'.
+}
 
+// The fix: reference the assembly.
 var fixedEngine = new ScriptEngine(new ScriptEngineOptions
 {
     References = { typeof(IOptions<>).Assembly },

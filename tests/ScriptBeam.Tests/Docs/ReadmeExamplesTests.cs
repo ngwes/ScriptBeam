@@ -31,10 +31,7 @@ public class ReadmeExamplesTests
     [InlineData(800, 0)]
     public async Task Quick_start(int total, int expected)
     {
-        var engine = new ScriptEngine(new ScriptEngineOptions
-        {
-            References = { typeof(Order).Assembly },
-        });
+        var engine = new ScriptEngine();
         var script = DocExamples.Script(Readme, "quick-start-script");
         var context = new DiscountContext
         {
@@ -70,6 +67,23 @@ public class ReadmeExamplesTests
         var discount = await new ScriptEngine().RunAsync<DiscountContext, decimal>(DocExamples.Script(Readme, "script-statements"), context);
 
         Assert.Equal(decimal.Parse(expected, System.Globalization.CultureInfo.InvariantCulture), discount);
+    }
+
+    [Theory]
+    [DocExample("script-final-expression")]
+    [InlineData("IT", 120)]
+    [InlineData("DE", 60)]
+    public async Task Script_final_expression(string country, int expected)
+    {
+        var context = new DiscountContext
+        {
+            Order = new Order { Id = "o-1", Total = 1200m },
+            Customer = new Customer { Id = "c-42", Country = country },
+        };
+
+        var result = await new ScriptEngine().RunAsync<DiscountContext, decimal>(DocExamples.Script(Readme, "script-final-expression"), context);
+
+        Assert.Equal(expected, result);
     }
 
     [Theory]
@@ -252,12 +266,13 @@ public class ReadmeExamplesTests
             RateFor = _ => 0m,
         };
 
-        var info = await Thrown.CaptureAsync(() => engine.RunAsync<DiscountContext, decimal>(
-            DocExamples.Script(Readme, "debug-information-script"), context));
+        var logged = await LogTextOfFailureAsync(engine, DocExamples.Script(Readme, "debug-information-script"), context);
 
-        Assert.Equal(typeof(InvalidOperationException).FullName, info.TypeName);
-        Assert.Equal("No rate for XX.", info.Message);
-        Assert.Contains("script.csx:line 4", info.StackTrace, StringComparison.Ordinal);
+        Assert.StartsWith("System.InvalidOperationException: No rate for XX.", logged, StringComparison.Ordinal);
+        Assert.Contains("script.csx:line 4", logged, StringComparison.Ordinal);
+
+        // Only the text was kept, so the script's code can go.
+        Assert.True(await Memory.WaitForNoScriptsAsync());
     }
 
     [Fact]
@@ -268,8 +283,17 @@ public class ReadmeExamplesTests
         const string Script = "Order.Total * Settings.Value.Rate";
 
         var engine = new ScriptEngine();
-        var ex = await Assert.ThrowsAsync<ScriptCompilationException>(() => engine.RunAsync<PricingContext, decimal>(Script, context));
-        Assert.Contains(ex.Errors, error =>
+        IReadOnlyList<ScriptError> errors = [];
+        try
+        {
+            await engine.RunAsync<PricingContext, decimal>(Script, context);
+        }
+        catch (ScriptCompilationException ex)
+        {
+            errors = ex.Errors;
+        }
+
+        Assert.Contains(errors, error =>
             error.Id == "CS0012" && error.Message.Contains("'Microsoft.Extensions.Options, ", StringComparison.Ordinal));
 
         var fixedEngine = new ScriptEngine(new ScriptEngineOptions
@@ -284,6 +308,23 @@ public class ReadmeExamplesTests
         Order = new Order { Id = "o-1", Total = 1200m },
         Customer = new Customer { Id = "c-42", Country = "IT" },
     };
+
+    // Mirrors the catch block of the debug example: only the text of the exception leaves this method.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static async Task<string> LogTextOfFailureAsync(ScriptEngine engine, string script, DiscountContext context)
+    {
+        var logged = "";
+        try
+        {
+            await engine.RunAsync<DiscountContext, decimal>(script, context);
+        }
+        catch (InvalidOperationException ex)
+        {
+            logged = ex.ToString();
+        }
+
+        return logged;
+    }
 
     // Runs the script with the call's token in its context and cancels that token once the script code is loaded.
     // What the call throws may come from the script, so it does not leave this method.
