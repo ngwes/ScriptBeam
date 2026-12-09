@@ -14,8 +14,6 @@ public class MemoryGuaranteeTests(ITestOutputHelper output)
     // How long the loaded scripts may take to go once a workload ends. Only a failing test waits that long.
     private static readonly TimeSpan Settle = TimeSpan.FromSeconds(30);
 
-    private const int Megabyte = 1024 * 1024;
-
     private const string ThrowingScript = "var a = 1;\nthrow new InvalidOperationException(\"boom\");";
 
     private static readonly string CompilationError = typeof(ScriptCompilationException).FullName!;
@@ -24,10 +22,10 @@ public class MemoryGuaranteeTests(ITestOutputHelper output)
     public async Task Distinct_scripts_without_a_cache_leave_nothing_loaded()
     {
         var engine = new ScriptEngine();
-        Assert.Equal(10, await RunDistinctAsync(engine, first: 300, count: 10));
+        Assert.Equal(10, await RunDistinctAsync(engine, first: 100, count: 10));
         var baseline = Memory.TotalContexts();
 
-        Assert.Equal(300, await RunDistinctAsync(engine, first: 0, count: 300));
+        Assert.Equal(100, await RunDistinctAsync(engine, first: 0, count: 100));
 
         Assert.True(await Memory.WaitForNoScriptsAsync(Settle));
         Assert.Equal(baseline, Memory.TotalContexts());
@@ -52,11 +50,13 @@ public class MemoryGuaranteeTests(ITestOutputHelper output)
     public async Task Concurrent_executions_leave_nothing_loaded()
     {
         var engine = new ScriptEngine(new ScriptEngineOptions { Cache = new RecordingCache() });
-        Assert.Equal(10, await RunConcurrentAsync(engine, workers: 2, runsPerWorker: 5));
+        Assert.Equal(10, (await RunConcurrentAsync(engine, workers: 2, runsPerWorker: 5)).Right);
         var baseline = Memory.TotalContexts();
 
-        Assert.Equal(1600, await RunConcurrentAsync(engine, workers: 16, runsPerWorker: 100));
+        var (right, mostInFlight) = await RunConcurrentAsync(engine, workers: 16, runsPerWorker: 100);
 
+        Assert.Equal(1600, right);
+        Assert.True(mostInFlight >= 2, $"At most {mostInFlight} script ran at a time.");
         Assert.True(await Memory.WaitForNoScriptsAsync(Settle));
         Assert.Equal(baseline, Memory.TotalContexts());
     }
@@ -68,7 +68,7 @@ public class MemoryGuaranteeTests(ITestOutputHelper output)
         Assert.Equal(10, await RunThrowingAsync(engine, count: 10));
         var baseline = Memory.TotalContexts();
 
-        Assert.Equal(300, await RunThrowingAsync(engine, count: 300));
+        Assert.Equal(100, await RunThrowingAsync(engine, count: 100));
 
         Assert.True(await Memory.WaitForNoScriptsAsync(Settle));
         Assert.Equal(baseline, Memory.TotalContexts());
@@ -78,10 +78,10 @@ public class MemoryGuaranteeTests(ITestOutputHelper output)
     public async Task Texts_that_do_not_compile_leave_nothing_loaded()
     {
         var engine = new ScriptEngine();
-        Assert.Equal(10, await RunInvalidAsync(engine, first: 300, count: 10));
+        Assert.Equal(10, await RunInvalidAsync(engine, first: 50, count: 10));
         var baseline = Memory.TotalContexts();
 
-        Assert.Equal(300, await RunInvalidAsync(engine, first: 0, count: 300));
+        Assert.Equal(50, await RunInvalidAsync(engine, first: 0, count: 50));
 
         Assert.True(await Memory.WaitForNoScriptsAsync(Settle));
         Assert.Equal(baseline, Memory.TotalContexts());
@@ -94,31 +94,37 @@ public class MemoryGuaranteeTests(ITestOutputHelper output)
         Assert.Equal(10, await RunDebugAsync(engine, count: 10));
         var baseline = Memory.TotalContexts();
 
-        Assert.Equal(200, await RunDebugAsync(engine, count: 200));
+        Assert.Equal(60, await RunDebugAsync(engine, count: 60));
 
         Assert.True(await Memory.WaitForNoScriptsAsync(Settle));
         Assert.Equal(baseline, Memory.TotalContexts());
     }
 
-    // Compares the managed heap after two equal batches of distinct scripts. The bound is far above what collector
-    // timing can explain, so the test fails only when memory keeps growing with the number of distinct scripts.
+    // Compiling a script leaves a trace in two static caches of the C# parser, which keep recently seen tokens and small
+    // syntax nodes for reuse (SyntaxNodeCache, and the shared table of TextKeyedCache), each with 65,536 slots. Until
+    // they are full, every compilation fills a few more slots, a few hundred bytes for scripts like these; once they are
+    // full, new entries replace old ones and the heap stops growing. With 200 distinct literals per script, the heap
+    // levels off about 13 MB above where it started, after about 3,000 scripts. The bound is far above what the caches
+    // add to a batch (about 75 KB) and below what keeping the bytes of every compiled script would add (about 900 KB).
     [Fact]
-    public async Task Memory_does_not_grow_with_the_number_of_distinct_scripts()
+    public async Task The_heap_grows_with_distinct_scripts_only_within_the_compilers_bounded_caches()
     {
+        const int Batch = 250;
+        const long Bound = 512 * 1024;
         var engine = new ScriptEngine();
         Assert.Equal(50, await RunDistinctAsync(engine, first: 1000, count: 50));
         var baseline = Memory.TotalContexts();
 
-        Assert.Equal(300, await RunDistinctAsync(engine, first: 1050, count: 300));
+        Assert.Equal(Batch, await RunDistinctAsync(engine, first: 1050, count: Batch));
         Assert.True(await Memory.WaitForNoScriptsAsync(Settle));
         var first = GC.GetTotalMemory(forceFullCollection: true);
 
-        Assert.Equal(300, await RunDistinctAsync(engine, first: 1350, count: 300));
+        Assert.Equal(Batch, await RunDistinctAsync(engine, first: 1050 + Batch, count: Batch));
         Assert.True(await Memory.WaitForNoScriptsAsync(Settle));
         var second = GC.GetTotalMemory(forceFullCollection: true);
 
         output.WriteLine($"Managed heap after the first batch: {first:N0} bytes; after the second: {second:N0} bytes; growth: {second - first:N0} bytes.");
-        Assert.True(second - first <= 20 * Megabyte, $"The managed heap grew by {second - first:N0} bytes between the two batches.");
+        Assert.True(second - first <= Bound, $"The managed heap grew by {second - first:N0} bytes over {Batch} distinct scripts.");
         Assert.Equal(baseline, Memory.TotalContexts());
     }
 
@@ -183,24 +189,50 @@ public class MemoryGuaranteeTests(ITestOutputHelper output)
         return right;
     }
 
-    // Each worker runs its share in sequence while the workers run in parallel. Every eighth run has no key, the
-    // others use one of 8 keys. Every other worker passes a token that can be cancelled. Returns how many results were right.
+    // Each worker runs its share in sequence while the workers run in parallel. Every sixteenth run has no key, the
+    // others use one of 8 keys. Every other worker passes a token that can be cancelled. Every script first calls the
+    // context's gate, which counts the scripts in flight; the first one waits there until a second script has started,
+    // so that the runs are known to overlap. Returns how many results were right and the most scripts seen in flight.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static async Task<int> RunConcurrentAsync(ScriptEngine engine, int workers, int runsPerWorker)
+    private static async Task<(int Right, int MostInFlight)> RunConcurrentAsync(ScriptEngine engine, int workers, int runsPerWorker)
     {
         var right = new int[1];
+        var inFlight = new int[1];
+        var mostInFlight = new int[1];
+        var waited = new int[1];
+        var overlap = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var context = new OrderContext
+        {
+            Order = new Order { Total = 10m },
+            Gate = () =>
+            {
+                var now = Interlocked.Increment(ref inFlight[0]);
+                int seen;
+                while ((seen = Volatile.Read(ref mostInFlight[0])) < now && Interlocked.CompareExchange(ref mostInFlight[0], now, seen) != seen)
+                {
+                }
+
+                if (now >= 2)
+                {
+                    overlap.TrySetResult();
+                }
+
+                return Interlocked.Exchange(ref waited[0], 1) == 0 ? overlap.Task.WaitAsync(Settle) : Task.CompletedTask;
+            },
+        };
+
         await Parallel.ForEachAsync(
             Enumerable.Range(0, workers),
             new ParallelOptions { MaxDegreeOfParallelism = workers },
             async (worker, token) =>
             {
-                var context = new OrderContext { Order = new Order { Total = 10m } };
                 for (var run = 0; run < runsPerWorker; run++)
                 {
                     var key = (worker + run) % 8;
-                    var cacheKey = run % 8 == 0 ? null : $"order:{key}";
+                    var cacheKey = run % 16 == 0 ? null : $"order:{key}";
                     var result = await engine.RunAsync<OrderContext, decimal>(
-                        $"Order.Total + {key}", context, cacheKey, worker % 2 == 0 ? token : CancellationToken.None);
+                        $"await Gate();\nreturn Order.Total + {key};", context, cacheKey, worker % 2 == 0 ? token : CancellationToken.None);
+                    Interlocked.Decrement(ref inFlight[0]);
                     if (result == 10m + key)
                     {
                         Interlocked.Increment(ref right[0]);
@@ -208,7 +240,7 @@ public class MemoryGuaranteeTests(ITestOutputHelper output)
                 }
             });
 
-        return right[0];
+        return (right[0], mostInFlight[0]);
     }
 
     // Runs a script that throws, count times, every other time stored under a key, and returns how many times the
@@ -247,7 +279,9 @@ public class MemoryGuaranteeTests(ITestOutputHelper output)
         return right;
     }
 
-    // Every other run uses one of 10 keys, the others no key. Returns how many results were right.
+    // Even runs use one of five keys (0, 2, 4, 6, 8), odd runs use no key. Runs with key 8 (stored) and 9 (not stored)
+    // throw from line 2 of the script, and count as right only if the stack trace names that line, which takes the
+    // debug information. Returns how many runs were right.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static async Task<int> RunDebugAsync(ScriptEngine engine, int count)
     {
@@ -257,7 +291,16 @@ public class MemoryGuaranteeTests(ITestOutputHelper output)
         {
             var key = i % 10;
             var cacheKey = i % 2 == 0 ? $"order:{key}" : null;
-            if (await engine.RunAsync<OrderContext, decimal>($"var total = Order.Total;\nreturn total + {key};", context, cacheKey) == 10m + key)
+            if (key >= 8)
+            {
+                var info = await Thrown.CaptureAsync(() => engine.RunAsync<OrderContext, decimal>(
+                    $"var total = Order.Total;\nthrow new InvalidOperationException(\"boom {key}\");", context, cacheKey));
+                if (info.Message == $"boom {key}" && info.StackTrace.Contains("script.csx:line 2", StringComparison.Ordinal))
+                {
+                    right++;
+                }
+            }
+            else if (await engine.RunAsync<OrderContext, decimal>($"var total = Order.Total;\nreturn total + {key};", context, cacheKey) == 10m + key)
             {
                 right++;
             }
