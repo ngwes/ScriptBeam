@@ -48,21 +48,24 @@ public class Order
 The signature is `Task<TResult> RunAsync<TContext, TResult>(string code, TContext context, string? cacheKey = null, CancellationToken cancellationToken = default) where TContext : class`.
 
 - The script reads the public members of the context by name: `Order`, not `context.Order`.
-- `TContext` and `TResult` must be public, and so must their generic arguments. Otherwise the call throws `ArgumentException` naming the type.
+- `TContext` and `TResult` must be public types (`context-design` has the rule).
 - A script that does not compile fails the returned task with `ScriptCompilationException`, whose `Errors` give line, column, compiler id and message.
 - Whatever the script, or a delegate of the context, throws reaches you unchanged.
+- Cancelling `cancellationToken` stops the wait, not the script (`memory-and-lifetime`).
 
 ## One engine for the application
 
 Create one `ScriptEngine` when the application starts and use it everywhere: it is safe to call from many threads at once. The constructor reads the options; changing them afterwards has no effect on that engine. Give every call its own context object.
+
+A call compiles on the thread that makes it, with or without a token (unless a cache read that did not complete at once came first), and holds that thread for the whole compilation. To run calls in parallel, or to keep a UI thread free, start each with `Task.Run`:
 
 <!-- example: scriptbeam/shared-engine -->
 ```csharp
 var engine = new ScriptEngine();
 decimal[] totals = [50m, 250m, 1000m];
 
-decimal[] discounts = await Task.WhenAll(totals.Select(total =>
-    engine.RunAsync<DiscountContext, decimal>(rule, new DiscountContext { Order = new Order { Total = total } })));
+decimal[] discounts = await Task.WhenAll(totals.Select(total => Task.Run(() =>
+    engine.RunAsync<DiscountContext, decimal>(rule, new DiscountContext { Order = new Order { Total = total } }))));
 // [0m, 12.50m, 50m]
 ```
 

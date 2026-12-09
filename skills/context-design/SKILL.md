@@ -79,12 +79,16 @@ public class AuditedContext
 }
 ```
 
-Every referenced assembly must be a file on disk. One that is not (built in memory, for example) gives `NotSupportedException` naming it: from the engine's constructor when it is in `References`, through the returned task when it defines the context or result type.
+Every referenced assembly must be a file on disk; one that is not gives `NotSupportedException` (`troubleshooting` says where and why).
 
 ## Threads
 
-- Without a token, or with one that cannot be cancelled, the script starts on the caller's thread. With a token that can be cancelled it starts on the thread pool, so a delegate that blocks cannot keep the caller from stopping the wait.
-- In both cases, whatever follows the script's first `await` continues on the thread pool, never on the caller's synchronization context. A delegate that must run on a particular thread, such as a UI thread, has to marshal there itself.
+Context delegates run on the thread the script is on at that moment:
+
+- With a token that can be cancelled, the script starts on the thread pool, so a delegate that blocks cannot keep the caller from stopping the wait.
+- With no token (or one that cannot be cancelled), it starts within the call itself: on the caller's thread when no cache key is given, or on a thread-pool thread when a cache read or write that did not complete at once ran first.
+- In every case the script runs without the caller's synchronization context, so nothing it does is posted back to it. After an `await` that does not complete at once it continues on the thread pool; after one whose task had already completed (a delegate returning `Task.FromResult`, say) it stays on the same thread.
+- A context delegate that needs a particular thread, such as a UI thread, marshals there itself.
 
 ## Cancellation
 

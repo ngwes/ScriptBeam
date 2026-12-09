@@ -27,7 +27,7 @@ var engine = new ScriptEngine(new ScriptEngineOptions
 });
 ```
 
-In an application, pass the `IDistributedCache` the host already registers, such as Redis or SQL Server. `MemoryDistributedCache` keeps entries inside one process.
+In an application, pass the `IDistributedCache` the host already registers, such as Redis or SQL Server. `MemoryDistributedCache` keeps entries inside one process and comes from the `Microsoft.Extensions.Caching.Memory` package, which ScriptBeam does not bring.
 
 | Option | Effect |
 |---|---|
@@ -42,19 +42,28 @@ The key alone decides which compiled script runs, so build it from everything th
 
 - **the script text**, as a hash, so that an edited script gets a new key;
 - **the context and result types**, as a prefix, so that one key never serves two pairs of types;
-- **the build of the assemblies scripts use**, because an entry records type names and simple assembly names, never versions, and is used as it is by any build.
+- **the build of every assembly scripts compile against** besides .NET: those of the context type, of the result type, of their generic arguments, and those in `References`. Domain types often live in an assembly of their own, which must then be in `References`. The check ScriptBeam makes on a stored entry compares only type names and simple assembly names, without versions, while the stored code refers to the exact assembly versions it was compiled against. ScriptBeam cannot tell an entry from another build: it runs it, and .NET fails only where something the script uses has changed or gone.
 
 <!-- example: caching/key -->
 ```csharp
-static string CacheKeyFor(string code)
-{
-    var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(code)));
-    var build = typeof(DiscountContext).Assembly.ManifestModule.ModuleVersionId; // changes when that assembly changes
-    return $"discount/{build}/{hash}";
-}
+static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
-decimal discount = await engine.RunAsync<DiscountContext, decimal>(code, context, cacheKey: CacheKeyFor(code));
+var options = new ScriptEngineOptions { Cache = cache, References = { typeof(Order).Assembly } };
+var engine = new ScriptEngine(options);
+
+// Once, at startup. Add the result type's assembly, and those of generic arguments, when they are your own.
+string build = Hash(string.Join(",", options.References
+    .Append(typeof(DiscountContext).Assembly)
+    .Distinct()
+    .Select(assembly => assembly.ManifestModule.ModuleVersionId)));
+
+string key = $"discount/{build}/{Hash(code)}";
+decimal discount = await engine.RunAsync<DiscountContext, decimal>(code, context, cacheKey: key);
 ```
+
+- A module version id changes whenever its assembly is rebuilt with changes, so a deploy gets new keys and compiles each script again on its first use.
+- `Hash(code)` does not change while the text does not: compute it once, when the script is saved, and store it with the script.
+- Engines with different options (`Imports`, `References`, `EmitDebugInformation`) compile differently: give each its own prefix when they share a cache.
 
 Do not key on a rule's id alone (`"discount:42"`). After the rule's text is edited, the old compiled script keeps running under that key until the entry expires; after a deploy that changes the types scripts use, the old entry may fail while it runs.
 

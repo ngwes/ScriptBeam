@@ -75,10 +75,25 @@ public class SkillExamplesTests
         var engine = new ScriptEngine();
         decimal[] totals = [50m, 250m, 1000m];
 
-        decimal[] discounts = await Task.WhenAll(totals.Select(total =>
-            engine.RunAsync<DiscountContext, decimal>(rule, new DiscountContext { Order = new Order { Total = total } })));
+        decimal[] discounts = await Task.WhenAll(totals.Select(total => Task.Run(() =>
+            engine.RunAsync<DiscountContext, decimal>(rule, new DiscountContext { Order = new Order { Total = total } }))));
 
         Assert.Equal([0m, 12.50m, 50m], discounts);
+    }
+
+    // A call compiles before it returns its task, whether or not it has a token: a compile error is already in the task.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_call_compiles_on_the_calling_thread_before_it_returns(bool cancellable)
+    {
+        using var cancellation = new CancellationTokenSource();
+
+        var call = Engine.RunAsync<DiscountContext, decimal>(
+            "return y;", Italian(1m), cancellationToken: cancellable ? cancellation.Token : CancellationToken.None);
+
+        Assert.True(call.IsFaulted);
+        Assert.IsType<ScriptCompilationException>(call.Exception!.InnerException);
     }
 
     // writing-scripts
@@ -266,6 +281,56 @@ public class SkillExamplesTests
         Assert.Equal("CS0103", Assert.Single(ex.Errors).Id);
     }
 
+    // Where a script starts: on the caller's thread with no token and no key, on the thread pool with a token that can be
+    // cancelled or after a cache read that did not complete at once. It never sees the caller's synchronization
+    // context, stays on its thread after an await that had already completed, and is on the thread pool after one that had not.
+    [Theory]
+    [InlineData("no token, no key")]
+    [InlineData("no token, asynchronous cache")]
+    [InlineData("token")]
+    public async Task Where_a_script_starts_and_continues(string mode)
+    {
+        const string Code = "Log(\"start\");\nawait IsBlockedAsync(Customer.Id);\nLog(\"after a completed await\");\nawait Task.Delay(1);\nLog(\"after a pending await\");\nreturn 1m;";
+        var seen = new Dictionary<string, (int Thread, bool Pool, bool NoContext)>();
+        var context = new DiscountContext
+        {
+            Log = step => seen[step] = (Environment.CurrentManagedThreadId, Thread.CurrentThread.IsThreadPoolThread, SynchronizationContext.Current is null),
+        };
+        var engine = mode == "no token, asynchronous cache" ? new ScriptEngine(new ScriptEngineOptions { Cache = new AsynchronousCache() }) : Engine;
+        using var cancellation = new CancellationTokenSource();
+        var original = SynchronizationContext.Current;
+        Task<decimal> call;
+        int caller;
+
+        SynchronizationContext.SetSynchronizationContext(new SynchronizationContext());
+        try
+        {
+            caller = Environment.CurrentManagedThreadId;
+            call = engine.RunAsync<DiscountContext, decimal>(
+                Code,
+                context,
+                cacheKey: mode == "no token, asynchronous cache" ? "k" : null,
+                cancellationToken: mode == "token" ? cancellation.Token : CancellationToken.None);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(original);
+        }
+
+        Assert.Equal(1m, await call.WaitAsync(SignalTimeout));
+        Assert.All(seen.Values, step => Assert.True(step.NoContext));
+        Assert.Equal(seen["start"].Thread, seen["after a completed await"].Thread);
+        Assert.True(seen["after a pending await"].Pool);
+        if (mode == "no token, no key")
+        {
+            Assert.Equal(caller, seen["start"].Thread);
+        }
+        else
+        {
+            Assert.True(seen["start"].Pool);
+        }
+    }
+
     [Fact]
     [DocExample("context-design/references")]
     public async Task References_and_imports_open_a_type_from_another_assembly()
@@ -345,26 +410,41 @@ public class SkillExamplesTests
     public async Task A_key_from_the_text_and_the_build_makes_a_changed_script_take_effect()
     {
         var cache = new RecordingCache();
-        var engine = new ScriptEngine(new ScriptEngineOptions { Cache = cache });
         var context = Italian(200m);
 
-        static string CacheKeyFor(string code)
+        static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+
+        var options = new ScriptEngineOptions { Cache = cache, References = { typeof(Order).Assembly } };
+        var engine = new ScriptEngine(options);
+
+        string build = Hash(string.Join(",", options.References
+            .Append(typeof(DiscountContext).Assembly)
+            .Distinct()
+            .Select(assembly => assembly.ManifestModule.ModuleVersionId)));
+
+        async Task<(string Key, decimal Discount)> RunAsync(string code)
         {
-            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(code)));
-            var build = typeof(DiscountContext).Assembly.ManifestModule.ModuleVersionId;
-            return $"discount/{build}/{hash}";
+            string key = $"discount/{build}/{Hash(code)}";
+            decimal discount = await engine.RunAsync<DiscountContext, decimal>(code, context, cacheKey: key);
+            return (key, discount);
         }
 
-        async Task<decimal> RunAsync(string code) =>
-            await engine.RunAsync<DiscountContext, decimal>(code, context, cacheKey: CacheKeyFor(code));
-
-        Assert.Equal(10m, await RunAsync("Order.Total * 0.05m"));
-        Assert.Equal(10m, await RunAsync("Order.Total * 0.05m"));
+        var first = await RunAsync("Order.Total * 0.05m");
+        var again = await RunAsync("Order.Total * 0.05m");
+        Assert.Equal((first.Key, 10m), again);
         Assert.Equal(1, cache.Sets);
 
-        Assert.Equal(20m, await RunAsync("Order.Total * 0.10m"));
+        var edited = await RunAsync("Order.Total * 0.10m");
+        Assert.NotEqual(first.Key, edited.Key);
+        Assert.Equal(20m, edited.Discount);
         Assert.Equal(2, cache.Sets);
-        Assert.StartsWith($"discount/{typeof(DiscountContext).Assembly.ManifestModule.ModuleVersionId}/", CacheKeyFor("x"), StringComparison.Ordinal);
+
+        // The build changes with any of the assemblies: another reference gives another build.
+        string otherBuild = Hash(string.Join(",", new[] { typeof(ILogger).Assembly }
+            .Append(typeof(DiscountContext).Assembly)
+            .Distinct()
+            .Select(assembly => assembly.ManifestModule.ModuleVersionId)));
+        Assert.NotEqual(build, otherBuild);
     }
 
     // memory-and-lifetime
@@ -788,6 +868,37 @@ public class SkillExamplesTests
         }
 
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    // A cache whose reads complete later, on the thread pool, and find nothing.
+    private sealed class AsynchronousCache : IDistributedCache
+    {
+        public byte[]? Get(string key) => null;
+
+        public Task<byte[]?> GetAsync(string key, CancellationToken token = default) =>
+            Task.Run(async () =>
+            {
+                await Task.Delay(10).ConfigureAwait(false);
+                return (byte[]?)null;
+            });
+
+        public void Set(string key, byte[] value, DistributedCacheEntryOptions options)
+        {
+        }
+
+        public Task SetAsync(string key, byte[] value, DistributedCacheEntryOptions options, CancellationToken token = default) => Task.CompletedTask;
+
+        public void Refresh(string key)
+        {
+        }
+
+        public Task RefreshAsync(string key, CancellationToken token = default) => Task.CompletedTask;
+
+        public void Remove(string key)
+        {
+        }
+
+        public Task RemoveAsync(string key, CancellationToken token = default) => Task.CompletedTask;
     }
 
     private sealed class RecordingLogger : ILogger

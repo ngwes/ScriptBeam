@@ -38,7 +38,7 @@ Do not end that last line with `;`: `Order.Total * rate;` is not a statement and
 
 ## Awaiting
 
-`await` works anywhere in a script. A context member that returns a task is awaited like any method:
+`await` works at the top level of a script and in `async` functions it declares. A context member that returns a task is awaited like any method:
 
 <!-- script: writing-scripts/await -->
 ```csharp
