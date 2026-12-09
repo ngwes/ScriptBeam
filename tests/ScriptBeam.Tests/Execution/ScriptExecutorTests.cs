@@ -65,13 +65,7 @@ public class ScriptExecutorTests
     [InlineData(true)]
     public async Task An_exception_thrown_synchronously_by_the_entry_reaches_the_caller_unwrapped(bool cancellable)
     {
-        // The entry casts the context to the type the script was compiled for, before the script's body runs.
-        var script = TestScripts.Compile<OrderContext, int>("1");
-        using var cancellation = new CancellationTokenSource();
-
-        var info = await Thrown.CaptureAsync(() => ScriptExecutor.RunAsync<int>(script, new Customer(), Token(cancellation, cancellable)));
-
-        Assert.Equal("System.InvalidCastException", info.TypeName);
+        Assert.True(await TheEntryThrowsTheSameInstanceAsync(cancellable));
         Assert.True(await Memory.WaitForNoScriptsAsync());
     }
 
@@ -424,6 +418,28 @@ public class ScriptExecutorTests
         AssemblyLoadContext.All.Any(loadContext =>
             loadContext.Name == ScriptExecutor.ContextName
             && loadContext.Assemblies.Any(assembly => assembly.GetName().Name == assemblyName));
+
+    // Runs a script whose entry is a method declared by the script, which throws the exception it receives as the
+    // context before returning any task. The exception's stack trace points into the script, so it does not leave
+    // this method: only whether the caller received that same instance does.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static async Task<bool> TheEntryThrowsTheSameInstanceAsync(bool cancellable)
+    {
+        var compiled = TestScripts.Compile<OrderContext, int>(
+            "public static class Thrower { public static Task<int> Run(object[] values) => throw (Exception)values[0]; }");
+        var script = compiled with { EntryTypeName = compiled.EntryTypeName + "+Thrower", EntryMethodName = "Run" };
+        var thrown = new InvalidOperationException("mine");
+        using var cancellation = new CancellationTokenSource();
+        try
+        {
+            await ScriptExecutor.RunAsync<int>(script, thrown, Token(cancellation, cancellable));
+            return false;
+        }
+        catch (Exception exception)
+        {
+            return ReferenceEquals(thrown, exception);
+        }
+    }
 
     // Leaves a script waiting on its gate after the call was cancelled, then faults the gate. Only a weak reference
     // to the exception escapes, so that the test can recognise it without keeping the script code loaded.
