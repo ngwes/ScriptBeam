@@ -105,7 +105,8 @@ public class ScriptEngineLifetimeTests
     {
         await CancelCooperativeScriptAsync(new ScriptEngine());
 
-        Assert.True(await Memory.WaitForNoScriptsAsync());
+        // The script was running when the token was cancelled, and it ended because it observed the token.
+        Assert.True(await Memory.WaitForNoScriptsAsync(SignalTimeout));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -142,34 +143,39 @@ public class ScriptEngineLifetimeTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
     }
 
-    // Starts a script that waits on the token it finds in its context, and cancels that token once the script code
-    // is loaded. What the call throws may come from the script, so it does not leave this method.
+    // Starts a script that waits without end on the token it finds in its context, cancels that token, which is also
+    // the call's, once the script reports that it is running, and waits until the script reports that the token
+    // stopped its wait. What the call throws may come from the script, so it does not leave this method.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static async Task CancelCooperativeScriptAsync(ScriptEngine engine)
     {
-        var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        AssemblyLoadEventHandler onLoad = (_, e) =>
-        {
-            if (e.LoadedAssembly.GetName().Name?.StartsWith(ScriptCompiler.AssemblyNamePrefix, StringComparison.Ordinal) == true)
+        const string Script = """
+            Log("started");
+            try
             {
-                loaded.TrySetResult();
+                await Task.Delay(-1, Cancellation);
             }
-        };
+            catch (OperationCanceledException)
+            {
+                Log("stopped by the token");
+                throw;
+            }
+            return 1;
+            """;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var cancellation = new CancellationTokenSource();
-        var context = new OrderContext { Cancellation = cancellation.Token };
-
-        AppDomain.CurrentDomain.AssemblyLoad += onLoad;
-        try
+        var context = new OrderContext
         {
-            var call = engine.RunAsync<OrderContext, int>("await Task.Delay(-1, Cancellation);\nreturn 1;", context, cancellationToken: cancellation.Token);
-            await loaded.Task.WaitAsync(SignalTimeout);
-            cancellation.Cancel();
+            Cancellation = cancellation.Token,
+            Log = step => (step == "started" ? started : stopped).TrySetResult(),
+        };
 
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
-        }
-        finally
-        {
-            AppDomain.CurrentDomain.AssemblyLoad -= onLoad;
-        }
+        var call = engine.RunAsync<OrderContext, int>(Script, context, cancellationToken: cancellation.Token);
+        await started.Task.WaitAsync(SignalTimeout);
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
+        await stopped.Task.WaitAsync(SignalTimeout);
     }
 }
