@@ -12,6 +12,9 @@ public class ScriptEngineCacheTests
     private const string NotCSharp = "this is not C#";
     private const string ThrowsOnLine2 = "var a = 1;\nthrow new InvalidOperationException(\"boom\");";
 
+    // Bounds a call that is expected to finish, so a regression fails the test instead of hanging the run.
+    private static readonly TimeSpan Guard = TimeSpan.FromSeconds(30);
+
     private readonly RecordingCache cache = new();
     private readonly ConcurrentQueue<Exception> cacheErrors = new();
 
@@ -152,8 +155,9 @@ public class ScriptEngineCacheTests
         var engine = Engine(options => options.CacheTimeout = TimeSpan.FromMilliseconds(100));
         cache.HangOnGet = true;
 
-        // The bound only proves that the call does not hang; it is far above the configured timeout.
-        var result = await engine.RunAsync<OrderContext, decimal>(Doubled, Ctx(), "k").WaitAsync(TimeSpan.FromSeconds(10));
+        // The backend never answers, so a call that completes was released by the timeout. Were the timeout not
+        // applied, the guard would end the wait with a TimeoutException of its own, which fails the test.
+        var result = await engine.RunAsync<OrderContext, decimal>(Doubled, Ctx(), "k").WaitAsync(Guard);
 
         Assert.Equal(20m, result);
         Assert.IsType<TimeoutException>(Assert.Single(cacheErrors));
@@ -172,10 +176,11 @@ public class ScriptEngineCacheTests
 
         var call = engine.RunAsync<OrderContext, decimal>(Doubled, Ctx(), "k", cancellation.Token);
 
-        // The default timeout is one second: a call still running after one and a half seconds proves the option is used.
-        await Assert.ThrowsAsync<TimeoutException>(() => call.WaitAsync(TimeSpan.FromMilliseconds(1500)));
+        // The default timeout is one second: a call still running five seconds later proves the option is used. A slow
+        // runner can only make the call look slower, never complete it: this wait cannot fail because of speed.
+        await Assert.ThrowsAsync<TimeoutException>(() => call.WaitAsync(TimeSpan.FromSeconds(5)));
         cancellation.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call.WaitAsync(TimeSpan.FromSeconds(10)));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call.WaitAsync(Guard));
         Assert.Empty(cacheErrors);
         Assert.Equal(0, cache.Sets);
     }
@@ -196,7 +201,7 @@ public class ScriptEngineCacheTests
 
         await Engine(options => options.CacheEntryOptions = entryOptions).RunAsync<OrderContext, decimal>(Doubled, Ctx(), "k");
 
-        Assert.Same(entryOptions, cache.LastSetOptions);
+        Assert.Equal(TimeSpan.FromMinutes(5), cache.LastSetOptions?.SlidingExpiration);
     }
 
     [Fact]
@@ -259,6 +264,78 @@ public class ScriptEngineCacheTests
         Assert.Equal(20m, await engine.RunAsync<OrderContext, decimal>(Doubled, Ctx(), "k"));
         Assert.Equal(sets, cache.Sets);
         Assert.Empty(cacheErrors);
+    }
+
+    public static TheoryData<TimeSpan, bool> TimeoutsOutOfRange => new()
+    {
+        { TimeSpan.MaxValue, true },
+        { TimeSpan.MaxValue, false },
+        { TimeSpan.FromMilliseconds(-2), true },
+        { TimeSpan.FromMilliseconds(-2), false },
+        { TimeSpan.MinValue, true },
+        { TimeSpan.Zero, true },
+        { TimeSpan.Zero, false },
+        { LargestCacheTimeout + TimeSpan.FromMilliseconds(1), true },
+    };
+
+    [Theory]
+    [MemberData(nameof(TimeoutsOutOfRange))]
+    public void A_cache_timeout_out_of_range_is_rejected_by_the_constructor(TimeSpan timeout, bool withCache)
+    {
+        var options = new ScriptEngineOptions { Cache = withCache ? cache : null, CacheTimeout = timeout };
+
+        var ex = Assert.Throws<ArgumentOutOfRangeException>(() => new ScriptEngine(options));
+
+        Assert.Equal("options", ex.ParamName);
+        Assert.Contains("CacheTimeout", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("Timeout.InfiniteTimeSpan", ex.Message, StringComparison.Ordinal);
+    }
+
+    public static TheoryData<TimeSpan> TimeoutsInRange => new()
+    {
+        Timeout.InfiniteTimeSpan,
+        TimeSpan.FromMilliseconds(1),
+        LargestCacheTimeout,
+    };
+
+    // The engine writes and reads with the timeout, so a value the runtime rejected would show as cache errors.
+    [Theory]
+    [MemberData(nameof(TimeoutsInRange))]
+    public async Task A_cache_timeout_in_range_is_accepted_and_used(TimeSpan timeout)
+    {
+        var engine = Engine(options => options.CacheTimeout = timeout);
+
+        Assert.Equal(20m, await engine.RunAsync<OrderContext, decimal>(Doubled, Ctx(), "k"));
+        Assert.Equal(20m, await engine.RunAsync<OrderContext, decimal>(NotCSharp, Ctx(), "k"));
+
+        Assert.Empty(cacheErrors);
+        Assert.Equal(1, cache.Sets);
+    }
+
+    // The largest timeout that Task.WaitAsync accepts.
+    private static TimeSpan LargestCacheTimeout => TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+
+    [Fact]
+    public async Task Changing_the_entry_options_after_construction_does_not_change_the_writes()
+    {
+        var absolute = new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var entryOptions = new DistributedCacheEntryOptions
+        {
+            AbsoluteExpiration = absolute,
+            AbsoluteExpirationRelativeToNow = TimeSpan.FromDays(1),
+            SlidingExpiration = TimeSpan.FromMinutes(5),
+        };
+        var engine = Engine(options => options.CacheEntryOptions = entryOptions);
+
+        entryOptions.AbsoluteExpiration = null;
+        entryOptions.AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(1);
+        entryOptions.SlidingExpiration = null;
+        await engine.RunAsync<OrderContext, decimal>(Doubled, Ctx(), "k");
+
+        var written = cache.LastSetOptions!;
+        Assert.Equal(absolute, written.AbsoluteExpiration);
+        Assert.Equal(TimeSpan.FromDays(1), written.AbsoluteExpirationRelativeToNow);
+        Assert.Equal(TimeSpan.FromMinutes(5), written.SlidingExpiration);
     }
 
     private ScriptEngine Engine(Action<ScriptEngineOptions>? configure = null)

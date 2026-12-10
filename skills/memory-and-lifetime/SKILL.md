@@ -1,11 +1,14 @@
 ---
 name: memory-and-lifetime
-description: Use when ScriptBeam runs in a long-lived process (a web server, a background worker) and memory must stay flat, such as deciding what a script may return, handling the exception of a failed call, cancelling a call while its script runs, investigating memory that grows with script runs, or writing a test that checks script code is unloaded.
+description: Use when ScriptBeam runs in a long-lived process (a web server, a background worker) and memory must stay bounded, such as deciding what a script may return, handling the exception of a failed call, cancelling a call while its script runs, investigating memory that grows with script runs, or writing a test that checks script code is unloaded.
 ---
 
 Every call to `RunAsync` loads the compiled script into a new collectible load context, runs it, and unloads that context as soon as the script's task completes, whether the script returned or threw. The engine keeps nothing of a script between calls. The code is then freed at a later garbage collection, not at the end of the call, and only if nothing still references it.
 
-As long as nothing holds script code, the number of loaded script assemblies does not grow with the number of calls or of distinct scripts. One cost is fixed: the metadata of the framework and of the referenced assemblies is read once and kept for the life of the process. It does not grow with scripts or calls.
+As long as nothing holds script code, no script assembly or load context stays loaded once its script has ended, however many calls and distinct scripts there are, so memory stays bounded. Two costs remain, and neither grows without limit:
+
+- The metadata of the framework and of the referenced assemblies is read once and kept for the life of the process.
+- The C# compiler keeps four static tables in its parser, each fixed at 65,536 slots: a cache of syntax nodes, shared tables of tokens and of trivia, and a string table. Each compilation fills a few slots, so the managed heap grows by a few hundred bytes per compilation (about 320 bytes for a text not seen before, about 90 to 100 bytes for the same text compiled again) until the tables are full; then entries are overwritten, never added, and the heap stays flat. The ceiling depends on how large the scripts are, not on how many are compiled: a few megabytes with small scripts. In a deliberately extreme measurement, with scripts of 200 distinct literals each, the heap rose by about 13 MB and then stayed within ±0.02 MB over 1,600 more scripts. Running a cached script compiles nothing and adds nothing.
 
 ## What keeps a script's code loaded
 
@@ -61,7 +64,7 @@ return Order.Total * 0.05m;
 
 ## Cancellation
 
-**Cancelling the token stops the wait, not the script.** The call throws `OperationCanceledException`; the script runs on until it ends by itself, and its code stays loaded until then. An exception the script throws after that is observed and dropped: nobody sees it.
+**Cancelling the token stops the wait, not the script.** The call throws `OperationCanceledException`; the script runs on until it ends by itself, and its code stays loaded until then. An exception the script throws after that is observed and dropped: nobody sees it. A script that has not started yet when the token is cancelled does not start.
 
 <!-- example: memory-and-lifetime/cancellation -->
 ```csharp

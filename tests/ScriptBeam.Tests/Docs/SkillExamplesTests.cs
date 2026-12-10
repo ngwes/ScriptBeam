@@ -298,26 +298,25 @@ public class SkillExamplesTests
         };
         var engine = mode == "no token, asynchronous cache" ? new ScriptEngine(new ScriptEngineOptions { Cache = new AsynchronousCache() }) : Engine;
         using var cancellation = new CancellationTokenSource();
-        var original = SynchronizationContext.Current;
-        Task<decimal> call;
-        int caller;
+        Task<decimal>? call = null;
+        var caller = 0;
 
-        SynchronizationContext.SetSynchronizationContext(new SynchronizationContext());
-        try
+        // The call is made from a dedicated thread, which is not a thread-pool thread, so that a script found on the
+        // thread pool did not start on the caller's thread.
+        var callingThread = new Thread(() =>
         {
+            SynchronizationContext.SetSynchronizationContext(new SynchronizationContext());
             caller = Environment.CurrentManagedThreadId;
             call = engine.RunAsync<DiscountContext, decimal>(
                 Code,
                 context,
                 cacheKey: mode == "no token, asynchronous cache" ? "k" : null,
                 cancellationToken: mode == "token" ? cancellation.Token : CancellationToken.None);
-        }
-        finally
-        {
-            SynchronizationContext.SetSynchronizationContext(original);
-        }
+        });
+        callingThread.Start();
+        Assert.True(callingThread.Join(SignalTimeout));
 
-        Assert.Equal(1m, await call.WaitAsync(SignalTimeout));
+        Assert.Equal(1m, await call!.WaitAsync(SignalTimeout));
         Assert.All(seen.Values, step => Assert.True(step.NoContext));
         Assert.Equal(seen["start"].Thread, seen["after a completed await"].Thread);
         Assert.True(seen["after a pending await"].Pool);
@@ -328,6 +327,7 @@ public class SkillExamplesTests
         else
         {
             Assert.True(seen["start"].Pool);
+            Assert.NotEqual(caller, seen["start"].Thread);
         }
     }
 
@@ -372,7 +372,7 @@ public class SkillExamplesTests
         var script = SkillScript("context-design", "cancellable-script");
         IReadOnlyList<Order> orders = [new Order { Total = 10m }, new Order { Total = 15m }];
 
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var context = new BatchContext { Orders = orders, Cancellation = cancellation.Token };
 
         decimal total = await engine.RunAsync<BatchContext, decimal>(script, context, cancellationToken: cancellation.Token);

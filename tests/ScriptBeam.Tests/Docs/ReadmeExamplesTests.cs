@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
 using Microsoft.Extensions.Options;
 using ScriptBeam.Internal;
 using ScriptBeam.Tests.Cache;
@@ -247,10 +248,13 @@ public class ReadmeExamplesTests
     [DocExample("cancellation-cooperative-script")]
     public async Task Cancellation_cooperative()
     {
-        await RunCooperativeScriptAndCancelAsync(new ScriptEngine(), DocExamples.Script(Readme, "cancellation-cooperative-script"));
+        var heldLoadContext = new object?[1];
+        await RunCooperativeScriptAndCancelAsync(new ScriptEngine(), DocExamples.Script(Readme, "cancellation-cooperative-script"), heldLoadContext);
 
-        // The script code is unloaded only once the script has ended: it stopped because it honoured the token.
-        Assert.True(await Memory.WaitForNoScriptsAsync());
+        // The script was running when the token was cancelled, and it ended because it honoured the token. Now that
+        // nothing holds its load context, its code is unloaded.
+        heldLoadContext[0] = null;
+        Assert.True(await Memory.WaitForNoScriptsAsync(SignalTimeout));
     }
 
     [Fact]
@@ -326,39 +330,51 @@ public class ReadmeExamplesTests
         return logged;
     }
 
-    // Runs the script with the call's token in its context and cancels that token once the script code is loaded.
-    // What the call throws may come from the script, so it does not leave this method.
+    // Runs the script as the README does, with one token given to the call and to the context, cancels that token once
+    // the script has read it from its context, that is, once the script is running, and waits until the script has
+    // ended. The engine unloads a script's load context when the script's task completes, and the README's script can
+    // complete only by observing the token. The load context is kept in heldLoadContext[0] meanwhile, so that it can
+    // only be unloaded by the engine, not collected with an abandoned script. What the call throws may come from the
+    // script, so it does not leave this method.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static async Task RunCooperativeScriptAndCancelAsync(ScriptEngine engine, string script)
+    private static async Task RunCooperativeScriptAndCancelAsync(ScriptEngine engine, string script, object?[] heldLoadContext)
     {
-        var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         AssemblyLoadEventHandler onLoad = (_, e) =>
         {
             if (e.LoadedAssembly.GetName().Name?.StartsWith(ScriptCompiler.AssemblyNamePrefix, StringComparison.Ordinal) == true)
             {
-                loaded.TrySetResult();
+                var loadContext = AssemblyLoadContext.GetLoadContext(e.LoadedAssembly)!;
+                loadContext.Unloading += _ => ended.TrySetResult();
+                heldLoadContext[0] = loadContext;
             }
         };
         using var timeout = new CancellationTokenSource();
-        var context = new DiscountContext
+        var context = new SignallingDiscountContext
         {
-            Order = new Order { Total = 1200m },
-            Cancellation = timeout.Token,
+            Order = new Order { Id = "o-1", Total = 1200m },
+            Cancellation = timeout.Token, // the same token as the call's
+            TokenRead = () => running.TrySetResult(),
         };
 
         AppDomain.CurrentDomain.AssemblyLoad += onLoad;
+        Task<decimal> call;
         try
         {
-            var call = engine.RunAsync<DiscountContext, decimal>(script, context, cancellationToken: timeout.Token);
-            await loaded.Task.WaitAsync(SignalTimeout);
-            timeout.Cancel();
-
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
+            call = engine.RunAsync<SignallingDiscountContext, decimal>(script, context, cancellationToken: timeout.Token);
+            await running.Task.WaitAsync(SignalTimeout);
         }
         finally
         {
             AppDomain.CurrentDomain.AssemblyLoad -= onLoad;
         }
+
+        Assert.NotNull(heldLoadContext[0]);
+        timeout.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
+        await ended.Task.WaitAsync(SignalTimeout);
     }
 
     public class Order
@@ -388,6 +404,25 @@ public class ReadmeExamplesTests
         public Action<string> Log { get; init; } = _ => { };
 
         public CancellationToken Cancellation { get; init; }
+    }
+
+    // The README's context, whose token reports when a script reads it, so that a test knows the script is running.
+    public class SignallingDiscountContext : DiscountContext
+    {
+        private readonly CancellationToken cancellation;
+
+        public Action TokenRead { get; init; } = () => { };
+
+        public new CancellationToken Cancellation
+        {
+            get
+            {
+                TokenRead();
+                return cancellation;
+            }
+
+            init => cancellation = value;
+        }
     }
 
     public record DiscountDecision(decimal Amount, string Reason);

@@ -86,17 +86,17 @@ Every referenced assembly must be a file on disk; one that is not gives `NotSupp
 Context delegates run on the thread the script is on at that moment:
 
 - With a token that can be cancelled, the script starts on the thread pool, so a delegate that blocks cannot keep the caller from stopping the wait.
-- With no token (or one that cannot be cancelled), it starts within the call itself: on the caller's thread when no cache key is given, or on a thread-pool thread when a cache read or write that did not complete at once ran first.
-- In every case the script runs without the caller's synchronization context, so nothing it does is posted back to it. After an `await` that does not complete at once it continues on the thread pool; after one whose task had already completed (a delegate returning `Task.FromResult`, say) it stays on the same thread.
+- With no token (or one that cannot be cancelled), it starts within the call itself: on the caller's thread when no cache key is given or when the cache answers at once. After a cache read or write that did not complete at once, the call continues on whichever thread completed it, usually a thread-pool thread, and the script starts there.
+- In every case the script starts on the default task scheduler, never on the caller's `TaskScheduler`, and runs without the caller's synchronization context, so nothing it does is posted back to either; this matters when the caller runs inside a custom scheduler. After an `await` that does not complete at once it continues on the thread pool; after one whose task had already completed (a delegate returning `Task.FromResult`, say) it stays on the same thread.
 - A context delegate that needs a particular thread, such as a UI thread, marshals there itself.
 
 ## Cancellation
 
-Cancelling the token passed to `RunAsync` stops the wait, not the script. To really stop a script, put the same token in the context, and have the script and the delegates honour it:
+Cancelling the token passed to `RunAsync` stops the wait, not the script; a script that has not started yet when the token is cancelled does not start. To really stop a script, put the same token in the context, and have the script and the delegates honour it:
 
 <!-- example: context-design/cancellation -->
 ```csharp
-using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 var context = new BatchContext { Orders = orders, Cancellation = cancellation.Token };
 
 decimal total = await engine.RunAsync<BatchContext, decimal>(script, context, cancellationToken: cancellation.Token);

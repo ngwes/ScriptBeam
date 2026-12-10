@@ -100,14 +100,16 @@ public class MemoryGuaranteeTests(ITestOutputHelper output)
         Assert.Equal(baseline, Memory.TotalContexts());
     }
 
-    // Compiling a script leaves a trace in two static caches of the C# parser, which keep recently seen tokens and small
-    // syntax nodes for reuse (SyntaxNodeCache, and the shared table of TextKeyedCache), each with 65,536 slots. Until
-    // they are full, every compilation fills a few more slots, a few hundred bytes for scripts like these; once they are
-    // full, new entries replace old ones and the heap stops growing. With 200 distinct literals per script, the heap
-    // levels off about 13 MB above where it started, after about 3,000 scripts. The bound is far above what the caches
-    // add to a batch (about 75 KB) and below what keeping the bytes of every compiled script would add (about 900 KB).
+    // Compiling a script leaves a trace in four static tables of the C# parser, each fixed at 65,536 slots: a cache of
+    // syntax nodes, shared tables of tokens and of trivia, and a string table. Each compilation fills a few slots, about
+    // 320 bytes of managed heap for a text not seen before and 90 to 100 bytes for the same text compiled again; once
+    // the tables are full, entries are overwritten, never added, and the heap stays flat. The ceiling depends on the
+    // size of the scripts, not on their number: with 200 distinct literals per script, the heap rose by about 13 MB and
+    // then stayed within 0.02 MB over 1,600 more scripts. This test does not reach that ceiling; it checks a bound that
+    // is far above what the tables add to a batch (about 75 KB) and below what keeping the bytes of every compiled
+    // script would add (about 900 KB).
     [Fact]
-    public async Task The_heap_grows_with_distinct_scripts_only_within_the_compilers_bounded_caches()
+    public async Task Heap_growth_over_a_batch_of_distinct_scripts_stays_below_the_size_of_their_compiled_bytes()
     {
         const int Batch = 250;
         const long Bound = 512 * 1024;

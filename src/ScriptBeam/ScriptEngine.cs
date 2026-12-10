@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Caching.Distributed;
 using ScriptBeam.Internal;
 
 namespace ScriptBeam;
@@ -11,6 +12,9 @@ namespace ScriptBeam;
 /// </remarks>
 public sealed class ScriptEngine
 {
+    // The largest timeout Task.WaitAsync accepts.
+    private static readonly TimeSpan MaxCacheTimeout = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+
     private readonly ScriptCompiler compiler;
     private readonly ScriptCache? cache;
 
@@ -18,16 +22,29 @@ public sealed class ScriptEngine
     /// Creates an engine. The options are read now; later changes to them have no effect on this engine.
     /// </summary>
     /// <param name="options">The settings of the engine, or <see langword="null"/> for the defaults.</param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <see cref="ScriptEngineOptions.CacheTimeout"/> is neither <see cref="Timeout.InfiniteTimeSpan"/> nor greater
+    /// than zero and at most 4,294,967,294 milliseconds.
+    /// </exception>
     public ScriptEngine(ScriptEngineOptions? options = null)
     {
         options ??= new ScriptEngineOptions();
+        var timeout = options.CacheTimeout;
+        if (timeout != Timeout.InfiniteTimeSpan && (timeout <= TimeSpan.Zero || timeout > MaxCacheTimeout))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(options),
+                timeout,
+                $"ScriptEngineOptions.CacheTimeout must be Timeout.InfiniteTimeSpan, or greater than zero and at most {MaxCacheTimeout.TotalMilliseconds:F0} milliseconds ({MaxCacheTimeout}).");
+        }
+
         var references = options.References.ToArray();
         var imports = options.Imports.ToArray();
 
         compiler = new ScriptCompiler(new ReferenceSet(references), imports, options.EmitDebugInformation);
         cache = options.Cache is null
             ? null
-            : new ScriptCache(options.Cache, options.CacheEntryOptions, options.OnCacheError, options.CacheTimeout);
+            : new ScriptCache(options.Cache, Copy(options.CacheEntryOptions), options.OnCacheError, timeout);
     }
 
     /// <summary>
@@ -36,14 +53,18 @@ public sealed class ScriptEngine
     /// </summary>
     /// <typeparam name="TContext">The type of the context object. It must be visible outside its assembly.</typeparam>
     /// <typeparam name="TResult">The type of the result. It must be visible outside its assembly.</typeparam>
-    /// <param name="code">The text of the script: an expression, or statements with <c>return</c>; it may use <c>await</c>.</param>
+    /// <param name="code">
+    /// The text of the script: an expression, statements with <c>return</c>, or statements followed by a final expression
+    /// without a semicolon, whose value is the result; it may use <c>await</c>.
+    /// </param>
     /// <param name="context">The object whose public members the script uses.</param>
     /// <param name="cacheKey">
     /// The key under which the compiled script is read from and written to <see cref="ScriptEngineOptions.Cache"/>,
     /// or <see langword="null"/> to compile without touching the cache. When an entry exists, the text is neither compiled nor compared.
     /// </param>
     /// <param name="cancellationToken">
-    /// Stops the wait for the script. The script itself is not stopped: it runs until it ends by itself.
+    /// Stops the wait for the script. A script that has started is not stopped: it runs until it ends by itself. A
+    /// script that has not started yet when the token is cancelled does not start.
     /// </param>
     /// <returns>The value the script returns, or <c>default(TResult)</c> when it returns nothing.</returns>
     /// <remarks>
@@ -60,7 +81,10 @@ public sealed class ScriptEngine
     /// or <typeparamref name="TContext"/> or <typeparamref name="TResult"/> is not visible outside its assembly.
     /// </exception>
     /// <exception cref="InvalidOperationException"><paramref name="cacheKey"/> is given and no cache is configured.</exception>
-    /// <exception cref="NotSupportedException">The assembly of the context or result type has no file on disk.</exception>
+    /// <exception cref="NotSupportedException">
+    /// The assembly of the context or result type has no file on disk, and the call has to compile. A call that runs a
+    /// stored entry compiles nothing and does not check.
+    /// </exception>
     /// <exception cref="ScriptCompilationException">The script does not compile.</exception>
     /// <exception cref="ScriptCacheMismatchException">The cache entry was compiled for other context or result types.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
@@ -139,6 +163,17 @@ public sealed class ScriptEngine
 
         return await ScriptExecutor.RunAsync<TResult>(entry.Script, context, cancellationToken).ConfigureAwait(false);
     }
+
+    // A copy, so that later changes to the caller's object do not reach this engine's writes.
+    private static DistributedCacheEntryOptions? Copy(DistributedCacheEntryOptions? options) =>
+        options is null
+            ? null
+            : new DistributedCacheEntryOptions
+            {
+                AbsoluteExpiration = options.AbsoluteExpiration,
+                AbsoluteExpirationRelativeToNow = options.AbsoluteExpirationRelativeToNow,
+                SlidingExpiration = options.SlidingExpiration,
+            };
 
     private static void EnsureVisible(Type type, string typeParameterName)
     {

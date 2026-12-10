@@ -18,7 +18,8 @@ internal static class ScriptExecutor
     /// <summary>
     /// Runs <paramref name="script"/> with <paramref name="context"/> and returns its result. Anything the script throws
     /// reaches the caller unchanged. When <paramref name="cancellationToken"/> is cancelled while the script runs, the
-    /// call stops waiting; the script keeps running and its code is unloaded once it ends.
+    /// call stops waiting; the script keeps running and its code is unloaded once it ends. A script that has not
+    /// started when the token is cancelled never starts.
     /// </summary>
     /// <exception cref="InvalidCompiledScriptException">
     /// The bytes do not load as an assembly, or the entry point is missing or does not return <typeparamref name="TResult"/>.
@@ -31,7 +32,7 @@ internal static class ScriptExecutor
         Task<TResult>? task = null;
         try
         {
-            task = Start<TResult>(loadContext, script, context, cancellationToken.CanBeCanceled);
+            task = Start<TResult>(loadContext, script, context, cancellationToken);
             return await (cancellationToken.CanBeCanceled ? task.WaitAsync(cancellationToken) : task).ConfigureAwait(false);
         }
         finally
@@ -52,12 +53,14 @@ internal static class ScriptExecutor
     // Loads the script and starts it. Kept out of the state machine of RunAsync, so that the assembly, the method and
     // the delegate are referenced only from this frame and from the started task.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static Task<TResult> Start<TResult>(AssemblyLoadContext loadContext, CompiledScript script, object context, bool onThreadPool)
+    private static Task<TResult> Start<TResult>(AssemblyLoadContext loadContext, CompiledScript script, object context, CancellationToken cancellationToken)
     {
         var entry = Load<TResult>(loadContext, script);
-        if (onThreadPool)
+        if (cancellationToken.CanBeCanceled)
         {
-            return Task.Run(() => entry([context, null!]));
+            // With the token, a script that has not started when the token is cancelled never starts: the task is
+            // cancelled instead, and the load context is unloaded with it.
+            return Task.Run(() => entry([context, null!]), cancellationToken);
         }
 
         // Compiled script code does not use ConfigureAwait(false), so its awaits capture the caller's synchronization

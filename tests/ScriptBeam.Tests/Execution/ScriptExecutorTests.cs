@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Diagnostics;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Runtime.CompilerServices;
@@ -193,6 +192,24 @@ public class ScriptExecutorTests
         Assert.False(HasLoadContext(assemblyName));
     }
 
+    // The token is cancelled while the call loads the script, after the call's own check of the token and before
+    // the script is started: the call throws, and the script never runs.
+    [Fact]
+    public async Task A_script_whose_token_is_cancelled_before_it_starts_never_starts()
+    {
+        var ran = new int[1];
+        var script = TestScripts.Compile<OrderContext, int>("Log(\"x\");\nreturn 1;");
+        var context = new OrderContext { Log = _ => Interlocked.Exchange(ref ran[0], 1) };
+
+        Assert.True(await CancelWhileLoadingAsync(script, context));
+
+        Assert.True(await Memory.WaitForNoScriptsAsync(SignalTimeout));
+
+        // The load context is unloaded only once the script's task has completed: had the script started, it would
+        // have run by now.
+        Assert.Equal(0, Volatile.Read(ref ran[0]));
+    }
+
     [Fact]
     public async Task Cancelling_stops_the_wait_while_the_script_blocks_synchronously()
     {
@@ -215,12 +232,12 @@ public class ScriptExecutorTests
         var call = ScriptExecutor.RunAsync<int>(script, context, cancellation.Token);
         await entered.Task.WaitAsync(SignalTimeout);
         Assert.True(entered.Task.IsCompletedSuccessfully);
-        var watch = Stopwatch.StartNew();
         cancellation.CancelAfter(TimeSpan.FromMilliseconds(100));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
 
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"The call returned {watch.Elapsed} after the cancellation was scheduled.");
+        // The call returned while the script was still blocked: not because the safety timer released it.
+        Assert.False(gate.IsSet);
         gate.Set();
         Assert.True(await Memory.WaitForNoScriptsAsync());
     }
@@ -438,6 +455,33 @@ public class ScriptExecutorTests
         catch (Exception exception)
         {
             return ReferenceEquals(thrown, exception);
+        }
+    }
+
+    // Runs the script with a token that is cancelled when the script's assembly is loaded, and returns whether the
+    // call threw OperationCanceledException. The exception does not leave this method.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static async Task<bool> CancelWhileLoadingAsync(CompiledScript script, OrderContext context)
+    {
+        var assemblyName = ScriptAssemblyName(script);
+        using var cancellation = new CancellationTokenSource();
+        AssemblyLoadEventHandler cancelOnLoad = (_, e) =>
+        {
+            if (e.LoadedAssembly.GetName().Name == assemblyName)
+            {
+                cancellation.Cancel();
+            }
+        };
+
+        AppDomain.CurrentDomain.AssemblyLoad += cancelOnLoad;
+        try
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ScriptExecutor.RunAsync<int>(script, context, cancellation.Token));
+            return cancellation.IsCancellationRequested;
+        }
+        finally
+        {
+            AppDomain.CurrentDomain.AssemblyLoad -= cancelOnLoad;
         }
     }
 

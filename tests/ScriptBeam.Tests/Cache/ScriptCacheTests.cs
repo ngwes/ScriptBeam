@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Caching.Distributed;
 using ScriptBeam.Internal;
@@ -92,13 +91,12 @@ public class ScriptCacheTests
         backend.HangOnGet = true;
         var cache = Create(timeout: TimeSpan.FromMilliseconds(100));
 
-        var clock = Stopwatch.StartNew();
+        // The backend never answers, so a read that completes was ended by the timeout. Were the timeout not applied,
+        // the guard would end the wait with a TimeoutException of its own, which fails the test.
         var (entry, failed) = await cache.TryGetAsync(Key, CancellationToken.None).WaitAsync(Guard);
-        clock.Stop();
 
         Assert.Null(entry);
         Assert.True(failed);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(2), $"The read took {clock.Elapsed}.");
         Assert.IsType<TimeoutException>(Assert.Single(errors));
     }
 
@@ -108,11 +106,11 @@ public class ScriptCacheTests
         backend.HangOnSet = true;
         var cache = Create(timeout: TimeSpan.FromMilliseconds(100));
 
-        var clock = Stopwatch.StartNew();
+        // The backend never answers, so a write that completes was ended by the timeout. Were the timeout not applied,
+        // the guard would end the wait with a TimeoutException of its own, which fails the test.
         await cache.SetAsync(Key, Sample(), CancellationToken.None).WaitAsync(Guard);
-        clock.Stop();
 
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(2), $"The write took {clock.Elapsed}.");
+        Assert.Equal(1, backend.Sets);
         Assert.IsType<TimeoutException>(Assert.Single(errors));
     }
 

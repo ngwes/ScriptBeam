@@ -36,7 +36,7 @@ jobs:
   deploy:
     # Publishing waits for an opt-in: the repository variable DEPLOY_DOCS, set to 'true' once Pages
     # is configured to take its content from Actions
-    if: github.event_name != 'pull_request' && vars.DEPLOY_DOCS == 'true'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.DEPLOY_DOCS == 'true'
     needs: build
     runs-on: ubuntu-latest
     concurrency:

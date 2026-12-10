@@ -17,8 +17,15 @@
     <PackageTags>scripting;roslyn;csharp;dynamic;unloadable</PackageTags>
   </PropertyGroup>
 
+  <!-- In Release builds, paths under the repository are written as /_/ in the assembly and its PDB, so that neither
+       carries a path of the machine that built them. Debug builds keep real paths, so a debugger finds the sources. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../'))=/_/</PathMap>
+  </PropertyGroup>
+
   <ItemGroup>
     <None Include="..\..\README.md" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="..\..\NOTICE" Pack="true" PackagePath="\" Visible="false" />
   </ItemGroup>
 
   <ItemGroup>

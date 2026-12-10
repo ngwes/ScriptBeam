@@ -5,7 +5,7 @@ artifacts/
 .vs/
 TestResults/
 *.nupkg
-# Design and planning notes that stay on one machine
+# Local notes, not part of the repository
 docs/superpowers/
-# Local Claude Code settings; never committed
+# Local tool settings
 .claude/
