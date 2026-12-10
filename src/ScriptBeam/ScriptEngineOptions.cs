@@ -55,5 +55,10 @@ public sealed class ScriptEngineOptions
     /// How long a cache read or write may take before it counts as failed.
     /// One second by default; <see cref="Timeout.InfiniteTimeSpan"/> waits without limit.
     /// </summary>
+    /// <remarks>
+    /// The value must be <see cref="Timeout.InfiniteTimeSpan"/>, or greater than zero and at most 4,294,967,294
+    /// milliseconds (about 49.7 days); otherwise the <see cref="ScriptEngine"/> constructor throws
+    /// <see cref="ArgumentOutOfRangeException"/>, whether or not <see cref="Cache"/> is set.
+    /// </remarks>
     public TimeSpan CacheTimeout { get; set; } = TimeSpan.FromSeconds(1);
 }

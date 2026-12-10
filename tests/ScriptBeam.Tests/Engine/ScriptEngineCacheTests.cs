@@ -196,7 +196,7 @@ public class ScriptEngineCacheTests
 
         await Engine(options => options.CacheEntryOptions = entryOptions).RunAsync<OrderContext, decimal>(Doubled, Ctx(), "k");
 
-        Assert.Same(entryOptions, cache.LastSetOptions);
+        Assert.Equal(TimeSpan.FromMinutes(5), cache.LastSetOptions?.SlidingExpiration);
     }
 
     [Fact]
@@ -259,6 +259,78 @@ public class ScriptEngineCacheTests
         Assert.Equal(20m, await engine.RunAsync<OrderContext, decimal>(Doubled, Ctx(), "k"));
         Assert.Equal(sets, cache.Sets);
         Assert.Empty(cacheErrors);
+    }
+
+    public static TheoryData<TimeSpan, bool> TimeoutsOutOfRange => new()
+    {
+        { TimeSpan.MaxValue, true },
+        { TimeSpan.MaxValue, false },
+        { TimeSpan.FromMilliseconds(-2), true },
+        { TimeSpan.FromMilliseconds(-2), false },
+        { TimeSpan.MinValue, true },
+        { TimeSpan.Zero, true },
+        { TimeSpan.Zero, false },
+        { LargestCacheTimeout + TimeSpan.FromMilliseconds(1), true },
+    };
+
+    [Theory]
+    [MemberData(nameof(TimeoutsOutOfRange))]
+    public void A_cache_timeout_out_of_range_is_rejected_by_the_constructor(TimeSpan timeout, bool withCache)
+    {
+        var options = new ScriptEngineOptions { Cache = withCache ? cache : null, CacheTimeout = timeout };
+
+        var ex = Assert.Throws<ArgumentOutOfRangeException>(() => new ScriptEngine(options));
+
+        Assert.Equal("options", ex.ParamName);
+        Assert.Contains("CacheTimeout", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("Timeout.InfiniteTimeSpan", ex.Message, StringComparison.Ordinal);
+    }
+
+    public static TheoryData<TimeSpan> TimeoutsInRange => new()
+    {
+        Timeout.InfiniteTimeSpan,
+        TimeSpan.FromMilliseconds(1),
+        LargestCacheTimeout,
+    };
+
+    // The engine writes and reads with the timeout, so a value the runtime rejected would show as cache errors.
+    [Theory]
+    [MemberData(nameof(TimeoutsInRange))]
+    public async Task A_cache_timeout_in_range_is_accepted_and_used(TimeSpan timeout)
+    {
+        var engine = Engine(options => options.CacheTimeout = timeout);
+
+        Assert.Equal(20m, await engine.RunAsync<OrderContext, decimal>(Doubled, Ctx(), "k"));
+        Assert.Equal(20m, await engine.RunAsync<OrderContext, decimal>(NotCSharp, Ctx(), "k"));
+
+        Assert.Empty(cacheErrors);
+        Assert.Equal(1, cache.Sets);
+    }
+
+    // The largest timeout that Task.WaitAsync accepts.
+    private static TimeSpan LargestCacheTimeout => TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+
+    [Fact]
+    public async Task Changing_the_entry_options_after_construction_does_not_change_the_writes()
+    {
+        var absolute = new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var entryOptions = new DistributedCacheEntryOptions
+        {
+            AbsoluteExpiration = absolute,
+            AbsoluteExpirationRelativeToNow = TimeSpan.FromDays(1),
+            SlidingExpiration = TimeSpan.FromMinutes(5),
+        };
+        var engine = Engine(options => options.CacheEntryOptions = entryOptions);
+
+        entryOptions.AbsoluteExpiration = null;
+        entryOptions.AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(1);
+        entryOptions.SlidingExpiration = null;
+        await engine.RunAsync<OrderContext, decimal>(Doubled, Ctx(), "k");
+
+        var written = cache.LastSetOptions!;
+        Assert.Equal(absolute, written.AbsoluteExpiration);
+        Assert.Equal(TimeSpan.FromDays(1), written.AbsoluteExpirationRelativeToNow);
+        Assert.Equal(TimeSpan.FromMinutes(5), written.SlidingExpiration);
     }
 
     private ScriptEngine Engine(Action<ScriptEngineOptions>? configure = null)
