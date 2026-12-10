@@ -33,7 +33,7 @@ In an application, pass the `IDistributedCache` the host already registers, such
 |---|---|
 | `Cache` | Where entries are read and written. |
 | `CacheEntryOptions` | Passed to every write. Set an expiry, so that entries under keys you no longer use go away. |
-| `CacheTimeout` | How long a read or a write may take before it counts as failed. One second by default. `Timeout.InfiniteTimeSpan` waits without limit, and then only your cancellation token ends a read that hangs. |
+| `CacheTimeout` | How long a read or a write may take before it counts as failed. One second by default. `Timeout.InfiniteTimeSpan` waits without limit, and then only your cancellation token ends a read that hangs. Any other value must be greater than zero and at most 4,294,967,294 milliseconds (about 49.7 days), or the `ScriptEngine` constructor throws `ArgumentOutOfRangeException`. |
 | `OnCacheError` | Receives the exception of each failed read or write. Without it the failure is dropped, and a dead cache goes unnoticed. |
 
 ## Choosing the key
@@ -42,7 +42,7 @@ The key alone decides which compiled script runs, so build it from everything th
 
 - **the script text**, as a hash, so that an edited script gets a new key;
 - **the context and result types**, as a prefix, so that one key never serves two pairs of types;
-- **the build of every assembly scripts compile against** besides .NET: those of the context type, of the result type, of their generic arguments, and those in `References`. Domain types often live in an assembly of their own, which must then be in `References`. The check ScriptBeam makes on a stored entry compares only type names and simple assembly names, without versions, while the stored code refers to the exact assembly versions it was compiled against. ScriptBeam cannot tell an entry from another build: it runs it, and .NET fails only where something the script uses has changed or gone.
+- **the build of every assembly scripts compile against** besides .NET: those of the context type, of the result type, of their generic arguments and array element types, and those in `References`. Domain types often live in an assembly of their own, which must then be in `References`. The check ScriptBeam makes on a stored entry compares only type names and simple assembly names, without versions, while the stored code refers to the exact assembly versions it was compiled against. ScriptBeam cannot tell an entry from another build: it runs it, and .NET fails only where something the script uses has changed or gone.
 
 <!-- example: caching/key -->
 ```csharp
@@ -61,7 +61,7 @@ string key = $"discount/{build}/{Hash(code)}";
 decimal discount = await engine.RunAsync<DiscountContext, decimal>(code, context, cacheKey: key);
 ```
 
-- A module version id changes whenever its assembly is rebuilt with changes, so a deploy gets new keys and compiles each script again on its first use.
+- A module version id changes whenever its assembly is rebuilt with changes, so a deploy that changes one of the assemblies in the key gets new keys and compiles each script again on its first use. A deploy that changes none of them keeps the keys, and the stored entries with them.
 - `Hash(code)` does not change while the text does not: compute it once, when the script is saved, and store it with the script.
 - Engines with different options (`Imports`, `References`, `EmitDebugInformation`) compile differently: give each its own prefix when they share a cache.
 

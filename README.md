@@ -1,6 +1,6 @@
 # ScriptBeam
 
-ScriptBeam runs C# script text against a context object and returns a result of the type you choose. The compiled code of every script can always be unloaded, so memory does not grow with the number of scripts or of executions.
+ScriptBeam runs C# script text against a context object and returns a result of the type you choose. The compiled code of every script is always unloaded when the script ends, so memory stays bounded however many scripts run, and however often.
 
 Use it when an application has to run small pieces of logic that are stored as text and change without a redeploy: discount rules, validations, routing decisions. You write the script in plain C#, give it an object with the data and the operations it may use, and get back a typed result. Every call loads the compiled script into its own collectible load context and unloads it when the script ends; with a distributed cache, the compiled code is shared between calls and between processes, so a script is not compiled on every call.
 
@@ -251,7 +251,7 @@ A version number kept next to the script works, and so does a hash of the text, 
 The key should also change when **your own types** change. An entry records the context and result types by full name and assembly name, without the assembly version, so that a new build of your application can still use the entries of the previous one. The flip side is that an entry compiled against another version of your assemblies is not detected as such. What happens then depends on when .NET notices the difference:
 
 - If the current types are compatible with the stored code, the entry works.
-- If loading the stored code or locating its entry point fails (a `FileLoadException` or a `TypeLoadException` at that stage), the entry counts as unreadable: the text passed to this call is compiled, the entry is overwritten, and the call succeeds. This is not a cache failure, so `OnCacheError` is not called.
+- If loading the stored code or locating its entry point fails (a `FileLoadException` or a `TypeLoadException` at that stage), the entry counts as unreadable: the call continues as if there had been no entry. The text passed to this call is compiled, written under the key and run; it can still fail to compile, and the script can still throw. This is not a cache failure, so `OnCacheError` is not called.
 - If the difference shows only while the script runs, for example a `MissingMethodException` because a member the script uses has gone, that exception reaches the caller unchanged and the entry stays in the cache.
 
 The typical case is a rolling deployment or a rollback with keys that carry no version: put a version of your context contract in the key, for example `"discount:v1:context-3"`.
@@ -296,14 +296,14 @@ decimal discount = await engine.RunAsync<DiscountContext, decimal>(script, conte
 
 The details:
 
-- `CacheTimeout` is one second by default. `Timeout.InfiniteTimeSpan` waits without limit. A timed-out operation is reported as a `TimeoutException`; it is left to finish in the background and its outcome is ignored.
+- `CacheTimeout` is one second by default. `Timeout.InfiniteTimeSpan` waits without limit. Any other value must be greater than zero and at most 4,294,967,294 milliseconds (about 49.7 days); the `ScriptEngine` constructor throws `ArgumentOutOfRangeException` for a value outside that range, with or without a cache. A timed-out operation is reported as a `TimeoutException`; it is left to finish in the background and its outcome is ignored.
 - **What a dead cache costs.** While the backend does not answer, every call with a key waits up to `CacheTimeout` on the read before it compiles, so up to one second per call with the default, on top of the compilation. A backend that fails at once (a refused connection, for instance) costs only the compilation. If the read answers but the write hangs, the call waits up to `CacheTimeout` again on the write. Choose the timeout from that: long enough for the slowest answers of a healthy cache, short enough to be paid on every call while the cache is down.
 - Without `OnCacheError`, failures are dropped silently, so a dead cache goes unnoticed: set it. An exception thrown by `OnCacheError` itself is ignored.
 - After a failed read, the call does not try to write.
 - Cancelling the caller's token is not a cache failure: the call throws `OperationCanceledException`.
 - An entry that cannot be read (unknown format, damaged bytes, code that does not load) counts as missing: the script is compiled and the entry overwritten.
 - Two calls that miss the same key at the same time both compile and both write; the last write wins.
-- `CacheEntryOptions` is passed to every write, for example to set an expiry.
+- `CacheEntryOptions` is passed to every write, for example to set an expiry. The engine copies it when it is constructed.
 - An entry holds the compiled assembly, and its debug information when there is some; [Debug information and the cache](#debug-information-and-the-cache) explains how that combines with each engine's setting.
 
 ### Wiring a distributed cache
@@ -341,16 +341,17 @@ ScriptBeam guarantees two things:
 
 The test suite checks this by counting the script assemblies still loaded after forced garbage collections. You get the guarantee as long as nothing keeps a script's code alive. Things to know:
 
-- **Unloading waits for the garbage collector.** It is not immediate: unloaded code stays in memory until the collector gets to it, which it does on its own schedule. Measured on one machine (.NET 10.0.12, Windows, two-line scripts, no forced collection during the run): over 1200 calls, each compiling and running a new script, at most 23 script assemblies were waiting to be collected at any time, and the process's private memory went from 85 MB to a peak of 116 MB; after a forced collection no script assembly was left and private memory was 106 MB. In a second run, of 1400 new scripts in four rounds with a forced collection after each, private memory after each round stayed between 101 and 110 MB. These figures describe that machine, not a promise.
+- **Unloading waits for the garbage collector.** It is not immediate: unloaded code stays in memory until the collector gets to it, which it does on its own schedule. Measured on one machine (.NET 10.0.12, Windows, two-line scripts, no forced collection during the run): over 1200 calls, each compiling and running a new script, at most 23 script assemblies were waiting to be collected in samples taken every 25 calls, and the process's private memory went from 85 MB to a peak of 116 MB; after a forced collection no script assembly was left and private memory was 106 MB. In a second run, of 1400 new scripts in four rounds with a forced collection after each, private memory after each round stayed between 101 and 110 MB. These figures describe that machine, not a promise.
 - **A result that holds script code keeps it loaded.** If the returned value holds something defined inside the script, such as a lambda or an instance of a class the script declares, the code stays loaded for as long as you hold that value. Return data: numbers, strings, your own types.
 - **A held exception keeps script code loaded.** An exception thrown by a script references the script's code through its stack trace. Keeping the exception object keeps that script loaded until it is dropped: a faulted task you store, a list of recent errors, or a logger that buffers the objects it receives and formats them later. Log the text of the exception (`ex.ToString()`), not the object.
 - **Background work keeps script code loaded.** A script that starts work it does not await (a task, a timer) or subscribes to a static event keeps its own code loaded for as long as that work or subscription lives. ScriptBeam does not track or stop it.
 - **A cancelled call does not unload a running script.** Cancelling stops the wait, not the script; its code stays loaded until it ends. See [Cancellation](#cancellation).
-- **The first compilation has a fixed cost.** It loads the compiler and reads the metadata of the .NET framework assemblies, which are kept for the life of the process. On the machine above, in a process that did nothing else, the first call added about 84 MB of private memory (from 8 to 92 MB), and the second call about 1.5 MB more; the cost does not grow with scripts or executions. The metadata of each assembly in `References` and of the assemblies of your context and result types is also read once and kept.
+- **The first compilation has a fixed cost.** It loads the compiler and reads the metadata of the .NET framework assemblies, which are kept for the life of the process. On the machine above, in a process that did nothing else, the first call added about 84 MB of private memory (from 8 to 92 MB), and the second call about 1.5 MB more; this cost is paid once, not for each script or execution. The metadata of each assembly in `References` and of the assemblies of your context and result types is also read once and kept.
+- **The compiler's tables grow up to a fixed ceiling.** The C# compiler keeps four static tables in its parser, each fixed at 65,536 slots: a cache of syntax nodes, shared tables of tokens and of trivia, and a string table. Each compilation fills a few slots, so the managed heap grows by a few hundred bytes per compilation (about 320 bytes for a text not seen before, about 90 to 100 bytes for the same text compiled again) until the tables are full; from then on, entries are overwritten, never added, and the heap stays flat. The ceiling depends on how large the scripts are, not on how many are compiled: with small scripts it is a few megabytes. In a deliberately extreme measurement, with scripts of 200 distinct literals each, the heap rose by about 13 MB and then stayed within ±0.02 MB over 1,600 more scripts. Running a cached script compiles nothing and adds nothing.
 
 ## Errors
 
-When a script does not compile, the call throws a `ScriptCompilationException`. Its `Errors` list every compile error with its position in the script text (line and column start at 1), the compiler's identifier and its message; warnings are ignored.
+When a script does not compile, the call throws a `ScriptCompilationException`. Its `Errors` list every compile error with its position in the script text (line and column start at 1), the compiler's identifier and its message; warnings are ignored. An error that has no position in the text, such as a namespace in `Imports` that does not exist, is reported at line 1, column 1.
 
 <!-- example: compile-error -->
 ```csharp
@@ -378,7 +379,7 @@ Every exception the library can produce, and how it reaches you:
 | `ArgumentException` | `code` is empty or white space, `cacheKey` is empty, or the context or result type is not visible outside its assembly | thrown by the call to `RunAsync` |
 | `InvalidOperationException` | a `cacheKey` is given and the engine has no cache | thrown by the call to `RunAsync` |
 | `NotSupportedException` | an assembly in `References` has no file on disk, or the .NET framework assemblies have none (single-file publish) | thrown by the `ScriptEngine` constructor |
-| `NotSupportedException` | the assembly of the context or result type has no file on disk | through the returned task |
+| `NotSupportedException` | the assembly of the context or result type has no file on disk, and the call has to compile (a call that runs a stored entry compiles nothing and does not check) | through the returned task |
 | `ScriptCompilationException` | the script does not compile | through the returned task |
 | `ScriptCacheMismatchException` | the cache entry was compiled for other types | through the returned task |
 | `OperationCanceledException` | the token was cancelled | through the returned task |
@@ -392,7 +393,7 @@ An exception thrown by the script arrives unchanged, but holding on to it keeps 
 
 `RunAsync` takes an optional `CancellationToken`. Without one, the call waits for the script to end, however long it takes.
 
-**Cancelling the token only stops the wait. It does not stop the script.** When the token is cancelled while the script runs, the call stops waiting and throws `OperationCanceledException`, but the script goes on running in the background until it ends by itself. Its code stays loaded until then, and an exception it throws afterwards is observed and dropped. ScriptBeam cannot stop a running script: .NET has no safe way to abort code.
+**Cancelling the token only stops the wait. It does not stop the script.** When the token is cancelled while the script runs, the call stops waiting and throws `OperationCanceledException`, but the script goes on running in the background until it ends by itself. Its code stays loaded until then, and an exception it throws afterwards is observed and dropped. ScriptBeam cannot stop a running script: .NET has no safe way to abort code. A script that has not started yet when the token is cancelled does not start.
 
 **To really stop a script, the host puts the same token in the context, and the script and the context's delegates honour it.** Add a member such as `public CancellationToken Cancellation { get; init; }` to the context, and pass the token to the call and to the context:
 
@@ -431,8 +432,8 @@ Other details:
 
 - A token that is already cancelled stops the call before anything else happens: no cache read, no compilation.
 - The token is also passed to the compilation and to the cache operations.
-- **Where the script runs.** With a token that can be cancelled, the script starts on the thread pool, so that a script or a delegate that blocks synchronously cannot keep the call from stopping its wait. With no token (or one that cannot be cancelled), the script starts within the call itself: on the caller's thread when no cache key is given or the cache answers at once, or on a thread-pool thread when an asynchronous cache operation ran before it. In every case the script runs without the caller's synchronization context, so its continuations never go back to it: after an `await` that actually waits, the script usually continues on the thread pool. A delegate of the context that must run on a particular thread, such as a UI thread, has to marshal there itself.
-- **Where the compilation runs.** Compiling happens inside the call to `RunAsync`, on the thread that makes the call, with or without a token; only after a cache read that did not complete at once does it run on a thread-pool thread. A call that has to compile therefore holds its caller's thread for the whole compilation: to compile several scripts in parallel, or to keep a UI thread free, start each call with `Task.Run`.
+- **Where the script runs.** With a token that can be cancelled, the script starts on the thread pool, so that a script or a delegate that blocks synchronously cannot keep the call from stopping its wait. With no token (or one that cannot be cancelled), the script starts within the call itself: on the caller's thread when no cache key is given or the cache answers at once. After a cache operation that had to wait, the call continues on whichever thread completed that operation, usually a thread-pool thread, and the script starts there. In every case the script starts on the default task scheduler, not on the caller's `TaskScheduler`, and runs without the caller's synchronization context, so its continuations go back to neither: after an `await` that actually waits, the script usually continues on the thread pool. This matters to callers that run inside a custom scheduler. A delegate of the context that must run on a particular thread, such as a UI thread, has to marshal there itself.
+- **Where the compilation runs.** Compiling happens inside the call to `RunAsync`, with or without a token: on the thread that makes the call, unless a cache read had to wait first, in which case it runs on whichever thread completed that read, usually a thread-pool thread. Without a cache key, or when the cache answered at once, a call that has to compile therefore holds its caller's thread for the whole compilation: to compile several scripts in parallel, or to keep a UI thread free, start each call with `Task.Run`.
 
 ## Debug information
 
@@ -522,7 +523,7 @@ public class PricingSettings
 
 The same holds for ASP.NET Core types: they live in a separate shared framework (`Microsoft.AspNetCore.App`), so add their assemblies to `References` too.
 
-Each referenced assembly must be a file on disk. An assembly loaded from memory, or a single-file publish, where the framework assemblies have no files, is not supported: the constructor throws `NotSupportedException` for an assembly in `References` or for the framework, and the call fails with `NotSupportedException` for the assembly of a context or result type.
+Each referenced assembly must be a file on disk. An assembly loaded from memory, or a single-file publish, where the framework assemblies have no files, is not supported: the constructor throws `NotSupportedException` for an assembly in `References` or for the framework, and a call that has to compile fails with `NotSupportedException` for the assembly of a context or result type. A call that runs a stored entry compiles nothing and does not check.
 
 **Imports** are the namespaces every script can use without a `using` line. `ScriptEngineOptions.Imports` starts with `System`, `System.Collections.Generic`, `System.Linq` and `System.Threading.Tasks`; add to it or remove from it before constructing the engine, for example `Imports = { "System.Text", "Shop.Pricing" }`. A script can also start with its own `using` lines.
 
@@ -548,6 +549,7 @@ What this version does not do:
 - **No code for a specific cache.** Any `IDistributedCache` works; wiring it is the host's job.
 - **No detection of entries compiled against other versions of your assemblies.** Put versions in your keys; see [Caching](#caching).
 - **Assemblies must be files on disk.** Single-file publish and in-memory assemblies are not supported.
+- **References are read once.** The metadata of an assembly is read once per file path and kept for the life of the process, so an assembly file replaced at the same path while the process runs is not picked up.
 
 ## Agent skills
 

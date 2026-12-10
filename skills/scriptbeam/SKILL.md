@@ -51,7 +51,7 @@ The signature is `Task<TResult> RunAsync<TContext, TResult>(string code, TContex
 - `TContext` and `TResult` must be public types (`context-design` has the rule).
 - A script that does not compile fails the returned task with `ScriptCompilationException`, whose `Errors` give line, column, compiler id and message.
 - Whatever the script, or a delegate of the context, throws reaches you unchanged.
-- Cancelling `cancellationToken` stops the wait, not the script (`memory-and-lifetime`).
+- Cancelling `cancellationToken` stops the wait, not the script; a script that has not started yet when the token is cancelled does not start (`memory-and-lifetime`).
 
 ## One engine for the application
 
@@ -87,5 +87,5 @@ decimal[] discounts = await Task.WhenAll(totals.Select(total => Task.Run(() =>
 | `writing-scripts` | Writing, generating or reviewing script text |
 | `context-design` | Designing the context class: data, delegates, references, cancellation |
 | `caching` | Skipping compilation with a distributed cache, choosing cache keys |
-| `memory-and-lifetime` | Keeping memory flat, cancelling calls, deciding what a script may return |
+| `memory-and-lifetime` | Keeping memory bounded, cancelling calls, deciding what a script may return |
 | `troubleshooting` | An exception, a script change that does not take effect, memory that does not go down |

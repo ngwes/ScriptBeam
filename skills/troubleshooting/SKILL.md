@@ -99,7 +99,7 @@ decimal[] discounts = await all; // an empty rule faults `all` with ArgumentExce
 **Seen:** the message names the assembly that has no file.
 
 **Cause:** ScriptBeam reads the framework and every assembly scripts use from files.
-- A self-contained single-file publish has no framework files: the `ScriptEngine` constructor throws, naming `System.Private.CoreLib`.
+- A self-contained single-file publish has no framework files: the `ScriptEngine` constructor throws. It names `System.Private.CoreLib` when `References` is empty; otherwise it names the first assembly in `References`, because those are resolved first and have no file either.
 - In a framework-dependent single-file publish, or for an assembly built in memory, your own assemblies have no files: the exception comes through the returned task and names the assembly of the context or result type, or comes from the constructor for an assembly in `References`.
 
 **Fix:** publish the application as ordinary files, and reference assemblies loaded from files.
@@ -121,7 +121,7 @@ decimal[] discounts = await all; // an empty rule faults `all` with ArgumentExce
 
 **Seen:** `RunAsync` threw `OperationCanceledException`, yet the script's effects go on (delegates are called, lines are logged) and its code stays loaded.
 
-**Cause:** cancelling the token stops the wait, not the script. The script runs until it ends by itself, and an exception it throws after the cancellation is observed and dropped.
+**Cause:** cancelling the token stops the wait, not the script. The script runs until it ends by itself, and an exception it throws after the cancellation is observed and dropped. A script that has not started yet when the token is cancelled does not start, so this concerns scripts already running.
 
 **Fix:** to really stop a script, put the same token in the context and have the script and the delegates honour it (`context-design`).
 

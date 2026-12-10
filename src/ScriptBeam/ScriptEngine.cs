@@ -81,7 +81,10 @@ public sealed class ScriptEngine
     /// or <typeparamref name="TContext"/> or <typeparamref name="TResult"/> is not visible outside its assembly.
     /// </exception>
     /// <exception cref="InvalidOperationException"><paramref name="cacheKey"/> is given and no cache is configured.</exception>
-    /// <exception cref="NotSupportedException">The assembly of the context or result type has no file on disk.</exception>
+    /// <exception cref="NotSupportedException">
+    /// The assembly of the context or result type has no file on disk, and the call has to compile. A call that runs a
+    /// stored entry compiles nothing and does not check.
+    /// </exception>
     /// <exception cref="ScriptCompilationException">The script does not compile.</exception>
     /// <exception cref="ScriptCacheMismatchException">The cache entry was compiled for other context or result types.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
