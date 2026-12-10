@@ -1,6 +1,6 @@
 # ScriptBeam
 
-ScriptBeam runs C# script text against a context object and returns a result of the type you choose. The compiled code of every script is always unloaded when the script ends, so memory stays bounded however many scripts run, and however often.
+ScriptBeam runs C# script text against a context object and returns a result of the type you choose. The compiled code of every script can always be unloaded: once the script has ended and nothing still uses its code, such as work the script left running, the code is freed, so memory stays bounded however many scripts run, and however often.
 
 Use it when an application has to run small pieces of logic that are stored as text and change without a redeploy: discount rules, validations, routing decisions. You write the script in plain C#, give it an object with the data and the operations it may use, and get back a typed result. Every call loads the compiled script into its own collectible load context and unloads it when the script ends; with a distributed cache, the compiled code is shared between calls and between processes, so a script is not compiled on every call.
 
