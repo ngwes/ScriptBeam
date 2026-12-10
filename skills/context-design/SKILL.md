@@ -96,7 +96,7 @@ Cancelling the token passed to `RunAsync` stops the wait, not the script. To rea
 
 <!-- example: context-design/cancellation -->
 ```csharp
-using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 var context = new BatchContext { Orders = orders, Cancellation = cancellation.Token };
 
 decimal total = await engine.RunAsync<BatchContext, decimal>(script, context, cancellationToken: cancellation.Token);

@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Diagnostics;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Runtime.CompilerServices;
@@ -233,12 +232,12 @@ public class ScriptExecutorTests
         var call = ScriptExecutor.RunAsync<int>(script, context, cancellation.Token);
         await entered.Task.WaitAsync(SignalTimeout);
         Assert.True(entered.Task.IsCompletedSuccessfully);
-        var watch = Stopwatch.StartNew();
         cancellation.CancelAfter(TimeSpan.FromMilliseconds(100));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
 
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"The call returned {watch.Elapsed} after the cancellation was scheduled.");
+        // The call returned while the script was still blocked: not because the safety timer released it.
+        Assert.False(gate.IsSet);
         gate.Set();
         Assert.True(await Memory.WaitForNoScriptsAsync());
     }

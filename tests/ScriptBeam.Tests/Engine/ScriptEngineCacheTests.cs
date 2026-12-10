@@ -12,6 +12,9 @@ public class ScriptEngineCacheTests
     private const string NotCSharp = "this is not C#";
     private const string ThrowsOnLine2 = "var a = 1;\nthrow new InvalidOperationException(\"boom\");";
 
+    // Bounds a call that is expected to finish, so a regression fails the test instead of hanging the run.
+    private static readonly TimeSpan Guard = TimeSpan.FromSeconds(30);
+
     private readonly RecordingCache cache = new();
     private readonly ConcurrentQueue<Exception> cacheErrors = new();
 
@@ -152,8 +155,9 @@ public class ScriptEngineCacheTests
         var engine = Engine(options => options.CacheTimeout = TimeSpan.FromMilliseconds(100));
         cache.HangOnGet = true;
 
-        // The bound only proves that the call does not hang; it is far above the configured timeout.
-        var result = await engine.RunAsync<OrderContext, decimal>(Doubled, Ctx(), "k").WaitAsync(TimeSpan.FromSeconds(10));
+        // The backend never answers, so a call that completes was released by the timeout. Were the timeout not
+        // applied, the guard would end the wait with a TimeoutException of its own, which fails the test.
+        var result = await engine.RunAsync<OrderContext, decimal>(Doubled, Ctx(), "k").WaitAsync(Guard);
 
         Assert.Equal(20m, result);
         Assert.IsType<TimeoutException>(Assert.Single(cacheErrors));
@@ -172,10 +176,11 @@ public class ScriptEngineCacheTests
 
         var call = engine.RunAsync<OrderContext, decimal>(Doubled, Ctx(), "k", cancellation.Token);
 
-        // The default timeout is one second: a call still running after one and a half seconds proves the option is used.
-        await Assert.ThrowsAsync<TimeoutException>(() => call.WaitAsync(TimeSpan.FromMilliseconds(1500)));
+        // The default timeout is one second: a call still running five seconds later proves the option is used. A slow
+        // runner can only make the call look slower, never complete it: this wait cannot fail because of speed.
+        await Assert.ThrowsAsync<TimeoutException>(() => call.WaitAsync(TimeSpan.FromSeconds(5)));
         cancellation.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call.WaitAsync(TimeSpan.FromSeconds(10)));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call.WaitAsync(Guard));
         Assert.Empty(cacheErrors);
         Assert.Equal(0, cache.Sets);
     }
