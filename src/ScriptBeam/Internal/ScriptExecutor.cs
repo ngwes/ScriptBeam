@@ -60,15 +60,21 @@ internal static class ScriptExecutor
             return Task.Run(() => entry([context, null!]));
         }
 
-        // Compiled script code does not use ConfigureAwait(false), so its awaits would post their continuations to the
-        // caller's synchronization context: a caller blocking on the result would deadlock, and a context that stops
-        // running posted work would leave the script unfinished and its code loaded. Without one, the script still
-        // starts on the caller's thread and continues on the thread pool.
+        // Compiled script code does not use ConfigureAwait(false), so its awaits capture the caller's synchronization
+        // context, or else the caller's task scheduler: a caller blocking on the result would deadlock, and a context
+        // or scheduler that stops running queued work would leave the script unfinished and its code loaded. So the
+        // entry runs with no synchronization context, inside a task run inline on the default scheduler: the script
+        // starts on the caller's thread and its awaits capture neither the caller's context nor its scheduler. (When
+        // the caller's stack is nearly exhausted, the runtime runs that task on the thread pool instead, and this
+        // thread waits until the entry returns.) A synchronous throw from the entry reaches the caller unwrapped. Like
+        // Task.Run, the task accepts no attached children; nothing references it once this method returns.
         var callerContext = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(null);
         try
         {
-            return entry([context, null!]);
+            var start = new Task<Task<TResult>>(() => entry([context, null!]), TaskCreationOptions.DenyChildAttach);
+            start.RunSynchronously(TaskScheduler.Default);
+            return start.GetAwaiter().GetResult();
         }
         finally
         {
