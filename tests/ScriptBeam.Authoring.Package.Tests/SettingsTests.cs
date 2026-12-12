@@ -109,7 +109,7 @@ public class SettingsTests
     }
 
     [Fact]
-    public async Task An_import_is_usable_in_the_class_and_in_the_script()
+    public void An_import_is_usable_in_the_class_and_in_the_script()
     {
         // Neither file has a using directive for Shop.Rules.
         using var solution = new TestSolution();
@@ -128,9 +128,7 @@ public class SettingsTests
         build.AssertExitCode(0);
         var script = solution.ReadOutput("Threshold.csx");
         Assert.DoesNotContain("Shop.Rules", script);
-        var options = new ScriptEngineOptions();
-        options.Imports.Add("Shop.Rules");
-        Assert.Equal(50m, await ScriptRunner.RunAsync<decimal>(solution.ScriptsBin, script, "VipOrder", options));
+        Assert.Equal(50m, ScriptRunner.Run(solution, "Threshold.csx", "VipOrder", "Shop.Rules"));
     }
 
     [Fact]

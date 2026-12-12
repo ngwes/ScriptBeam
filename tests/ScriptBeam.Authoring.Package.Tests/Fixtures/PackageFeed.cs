@@ -26,7 +26,6 @@ public sealed class PackageFeed
 
     private PackageFeed()
     {
-        TempFolder.RemoveStale();
         AppDomain.CurrentDomain.ProcessExit += (_, _) => root.Dispose();
         Directory.CreateDirectory(Feed);
         Directory.CreateDirectory(Packages);

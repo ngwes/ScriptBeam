@@ -1,3 +1,4 @@
+using System.Security;
 using System.Text;
 
 namespace ScriptBeam.Authoring.Package.Tests.Fixtures;
@@ -5,7 +6,7 @@ namespace ScriptBeam.Authoring.Package.Tests.Fixtures;
 /// <summary>
 /// A small solution under the system temporary folder: the shop library, the library it depends on, and a project of
 /// script classes that references the packed <c>ScriptBeam.Authoring</c> package. Its only package source is the
-/// test feed, and its packages go to the packages folder of the feed.
+/// test feed, and its packages go to the packages folder of the feed, or to one of its own.
 /// </summary>
 public sealed class TestSolution : IDisposable
 {
@@ -16,18 +17,19 @@ public sealed class TestSolution : IDisposable
 
     private readonly TempFolder root = new();
 
-    public TestSolution()
+    /// <summary>Writes the solution.</summary>
+    /// <param name="folder">The name of the folder of the solution, under the temporary folder of the test.</param>
+    /// <param name="ownPackages">Whether the packages go to a folder of the solution rather than to that of the feed.</param>
+    public TestSolution(string folder = "solution", bool ownPackages = false)
     {
-        var feed = PackageFeed.Instance;
+        Root = Path.Combine(root.FullPath, folder);
+        Packages = ownPackages ? Path.Combine(Root, "packages") : PackageFeed.Instance.Packages;
         Write("nuget.config", $"""
             <?xml version="1.0" encoding="utf-8"?>
             <configuration>
-              <config>
-                <add key="globalPackagesFolder" value="{feed.Packages}" />
-              </config>
               <packageSources>
                 <clear />
-                <add key="test-feed" value="{feed.Feed}" />
+                <add key="test-feed" value="{SecurityElement.Escape(PackageFeed.Instance.Feed)}" />
               </packageSources>
               <fallbackPackageFolders>
                 <clear />
@@ -41,11 +43,12 @@ public sealed class TestSolution : IDisposable
             </configuration>
             """);
 
-        // Also stop the search for these files in the folders above.
+        // Also stop the search for these files in the folders above. The packages folder is given as a property only:
+        // NuGet would expand the environment variables in a value of nuget.config.
         Write("Directory.Build.props", $"""
             <Project>
               <PropertyGroup>
-                <RestorePackagesPath>{feed.Packages}</RestorePackagesPath>
+                <RestorePackagesPath>{SecurityElement.Escape(Packages)}</RestorePackagesPath>
                 <NuGetAudit>false</NuGetAudit>
                 <Nullable>enable</Nullable>
               </PropertyGroup>
@@ -68,7 +71,14 @@ public sealed class TestSolution : IDisposable
         Directory.CreateDirectory(ScriptsFolder);
     }
 
-    public string Root => root.FullPath;
+    /// <summary>The folder of the solution.</summary>
+    public string Root { get; }
+
+    /// <summary>The packages folder of the solution.</summary>
+    public string Packages { get; }
+
+    /// <summary>The folder created for the test, which holds the solution and is deleted on dispose.</summary>
+    public string TestFolder => root.FullPath;
 
     public string ScriptsProjectFolder => Path.Combine(Root, "Shop.Scripts");
 

@@ -35,16 +35,24 @@ public class GenerationTests
     }
 
     [Fact]
-    public async Task A_generated_script_runs_in_the_engine()
+    public void A_generated_script_runs_in_the_engine_and_nothing_of_the_run_is_left_behind()
     {
-        using var solution = new TestSolution();
-        solution.WriteScript("Discount.cs", ShopSources.Discount);
+        var solution = new TestSolution();
+        try
+        {
+            solution.WriteScript("Discount.cs", ShopSources.Discount);
 
-        var build = solution.Build();
+            var build = solution.Build();
 
-        build.AssertExitCode(0);
-        var result = await ScriptRunner.RunAsync<decimal>(solution.ScriptsBin, solution.ReadOutput("Discount.csx"), "VipOrder");
-        Assert.Equal(150.000m, result);
+            build.AssertExitCode(0);
+            Assert.Equal(150.000m, ScriptRunner.Run(solution, "Discount.csx", "VipOrder"));
+        }
+        finally
+        {
+            solution.Dispose();
+        }
+
+        Assert.False(Directory.Exists(solution.TestFolder));
     }
 
     [Fact]
@@ -69,7 +77,7 @@ public class GenerationTests
     }
 
     [Fact]
-    public async Task The_generator_of_the_package_gives_Run_the_members_of_the_context()
+    public void The_generator_of_the_package_gives_Run_the_members_of_the_context()
     {
         // A delegate member called like a method, and a member named like its type, used next to the type.
         using var solution = new TestSolution();
@@ -94,13 +102,12 @@ public class GenerationTests
         var build = solution.Build();
 
         build.AssertExitCode(0);
-        var script = solution.ReadOutput("CheckedDiscount.csx");
-        Assert.Equal(150.000m, await ScriptRunner.RunAsync<decimal>(solution.ScriptsBin, script, "VipOrder"));
-        Assert.Equal(0m, await ScriptRunner.RunAsync<decimal>(solution.ScriptsBin, script, "BlockedOrder"));
+        Assert.Equal(150.000m, ScriptRunner.Run(solution, "CheckedDiscount.csx", "VipOrder"));
+        Assert.Equal(0m, ScriptRunner.Run(solution, "CheckedDiscount.csx", "BlockedOrder"));
     }
 
     [Fact]
-    public async Task A_context_whose_assembly_depends_on_a_third_assembly_works()
+    public void A_context_whose_assembly_depends_on_a_third_assembly_works()
     {
         // Vat() is computed by Shop.Pricing, which the shop references and the project of the scripts does not.
         using var solution = new TestSolution();
@@ -117,7 +124,7 @@ public class GenerationTests
 
         build.AssertExitCode(0);
         Assert.True(File.Exists(Path.Combine(solution.ScriptsBin, "Shop.Pricing.dll")));
-        Assert.Equal(1785.00m, await ScriptRunner.RunAsync<decimal>(solution.ScriptsBin, solution.ReadOutput("Tax.csx"), "VipOrder"));
+        Assert.Equal(1785.00m, ScriptRunner.Run(solution, "Tax.csx", "VipOrder"));
     }
 
     [Theory]

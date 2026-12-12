@@ -2,7 +2,7 @@ namespace ScriptBeam.Authoring.Package.Tests.Fixtures;
 
 /// <summary>
 /// A unique folder under the system temporary folder, outside the repository, so that nothing built in it sees the
-/// files of the repository. Deleted on dispose as far as the file system allows.
+/// files of the repository. Deleted on dispose, with the parent folder of the test folders once it is empty.
 /// </summary>
 public sealed class TempFolder : IDisposable
 {
@@ -11,40 +11,43 @@ public sealed class TempFolder : IDisposable
     public TempFolder()
     {
         FullPath = Path.Combine(Parent, Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(FullPath);
-    }
-
-    public string FullPath { get; }
-
-    /// <summary>
-    /// Deletes, as far as the file system allows, the folders that earlier test runs could not delete because their
-    /// files were still in use: those not written to for a day.
-    /// </summary>
-    public static void RemoveStale()
-    {
-        if (!Directory.Exists(Parent))
+        for (var attempt = 1; ; attempt++)
         {
-            return;
-        }
-
-        foreach (var folder in new DirectoryInfo(Parent).EnumerateDirectories())
-        {
-            if (folder.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-1))
+            try
             {
-                Delete(folder.FullName, attempts: 1);
+                Directory.CreateDirectory(FullPath);
+                return;
+            }
+            catch (DirectoryNotFoundException) when (attempt < 3)
+            {
+                // Another test deleted the parent folder, empty, between the two steps of the creation.
             }
         }
     }
 
-    public void Dispose() => Delete(FullPath, attempts: 5);
+    public string FullPath { get; }
 
-    private static void Delete(string folder, int attempts)
+    public void Dispose()
     {
-        // An assembly loaded from the folder keeps its file locked on Windows as long as it is loaded.
-        for (var attempt = 0; attempt < attempts; attempt++)
+        Delete(FullPath);
+        try
         {
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
+            if (Directory.Exists(Parent) && !Directory.EnumerateFileSystemEntries(Parent).Any())
+            {
+                Directory.Delete(Parent);
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // Another test created a folder in it meanwhile.
+        }
+    }
+
+    private static void Delete(string folder)
+    {
+        // A process that has just ended, or a scanner of the file system, can hold a file for a moment on Windows.
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
             try
             {
                 if (Directory.Exists(folder))
@@ -63,10 +66,10 @@ public sealed class TempFolder : IDisposable
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                Thread.Sleep(100);
+                Thread.Sleep(200);
             }
         }
 
-        // What is still locked stays in the temporary folder: a failed cleanup is not a failed test.
+        // What is still in use stays in the temporary folder: a failed clean-up is not a failed test.
     }
 }
