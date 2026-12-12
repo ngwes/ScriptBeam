@@ -142,6 +142,25 @@ public class OriginMappingTests
     }
 
     [Fact]
+    public void An_error_without_a_position_in_the_script_is_reported_at_the_name_of_the_class()
+    {
+        using var workspace = new Workspace().Build(new ScriptClass("Discount"));
+        var path = workspace.Write("discount.cs", """
+            // The discount for large orders.
+            partial class Discount : Script<Shop.DiscountContext, decimal>
+            {
+                protected override decimal Run() => 0m;
+            }
+            """);
+
+        var result = workspace.Run("--import", "Shop.Promotions");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.StartsWith($"{path}(2,15): error CS0234: The type or namespace name 'Promotions' does not exist in the namespace 'Shop'", result.Lines[0], StringComparison.Ordinal);
+        Assert.EndsWith(" [the generated script does not compile: discount.csx, line 1]", result.Lines[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_line_that_does_not_come_from_the_source_maps_to_the_name_of_the_class()
     {
         var (script, _) = ScriptFile.Parse(

@@ -61,7 +61,12 @@ internal sealed class ToolOptions
             var value = args[++index];
             if (option == "--import")
             {
-                imports.Add(value);
+                if (string.IsNullOrWhiteSpace(value))
+                {
+                    return (null, $"The value '{value}' of the option '--import' is not a namespace.");
+                }
+
+                imports.Add(value.Trim());
                 continue;
             }
 

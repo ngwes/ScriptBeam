@@ -79,6 +79,18 @@ public class CommandLineTests
         AssertUsageError(result, "The value '' of the option '--input' is not a valid path.");
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    public void An_empty_import_is_a_usage_error(string import)
+    {
+        using var workspace = new Workspace().Build();
+
+        var result = workspace.Run("--import", import);
+
+        AssertUsageError(result, $"The value '{import}' of the option '--import' is not a namespace.");
+    }
+
     [Fact]
     public void A_missing_input_folder_is_a_usage_error()
     {
