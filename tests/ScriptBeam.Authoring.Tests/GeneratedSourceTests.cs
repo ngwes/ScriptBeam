@@ -156,6 +156,17 @@ public class GeneratedSourceTests
     }
 
     [Fact]
+    public void The_generated_files_compile_in_a_project_with_nullable_disabled()
+    {
+        var run = GeneratorRun.For(
+            [Shop.EngineImports, Shop.Domain.Replace("using System;", "#nullable enable\nusing System;"), Discount],
+            [],
+            compilationOptions: GeneratorRun.CompilationOptions.WithNullableContextOptions(NullableContextOptions.Disable));
+
+        run.AssertCompilesCleanly();
+    }
+
+    [Fact]
     public void The_generated_files_compile_with_every_warning_an_error_and_documentation_checked()
     {
         // As in a project that generates a documentation file; the public types of the example domain have no comments.
