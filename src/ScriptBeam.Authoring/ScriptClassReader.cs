@@ -13,8 +13,15 @@ internal static class ScriptClassReader
 {
     /// <summary>
     /// Whether a node can be the declaration of a script class, judged on syntax alone: its first base type is a generic
-    /// name <c>Script</c> or <c>AsyncScript</c> with two type arguments, written plain, qualified or alias-qualified.
+    /// name <c>Script</c> or <c>AsyncScript</c> with two type arguments, written plain (<c>Script&lt;C, R&gt;</c>),
+    /// qualified (<c>ScriptBeam.Authoring.Script&lt;C, R&gt;</c>) or alias-qualified
+    /// (<c>global::ScriptBeam.Authoring.Script&lt;C, R&gt;</c>). The symbols then confirm it.
     /// </summary>
+    /// <remarks>
+    /// By design, a class whose base is written through a <c>using</c> alias of the whole constructed base class
+    /// (<c>using DiscountScript = Script&lt;DiscountContext, decimal&gt;;</c>), or that derives from a script class, is not
+    /// a script class: its base list does not name <c>Script</c> or <c>AsyncScript</c>.
+    /// </remarks>
     public static bool CanBeScriptClass(SyntaxNode node) =>
         node is ClassDeclarationSyntax { BaseList.Types: { Count: > 0 } types } &&
         types[0].Type switch

@@ -73,6 +73,7 @@ public class DetectionTests
         Assert.Equal(["ScriptBeam.Authoring.g.cs", "DiscountBase.Context.g.cs"], run.HintNames);
     }
 
+    // Authoring is an alias of the namespace, not of the base class: the base class is still written by its own name.
     [Theory]
     [InlineData("Script<DiscountContext, decimal>")]
     [InlineData("ScriptBeam.Authoring.Script<DiscountContext, decimal>")]
@@ -95,6 +96,7 @@ public class DetectionTests
         Assert.Equal(["ScriptBeam.Authoring.g.cs", "Discount.Context.g.cs"], run.HintNames);
     }
 
+    // By design: the rule is read on syntax, and an alias of the whole constructed base class hides its name.
     [Fact]
     public void A_class_whose_base_is_an_alias_of_the_whole_base_class_is_not_a_script_class()
     {

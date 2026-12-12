@@ -5,10 +5,16 @@ using Microsoft.CodeAnalysis.CSharp;
 namespace ScriptBeam.Authoring.Tests.Fixtures;
 
 /// <summary>
-/// Compiles the same code twice against a context: once as a script whose globals are the context, the way the engine
-/// compiles it, and once as the body of <c>Run</c> in a script class. Both compilations have nullable enabled and every
-/// warning an error, so that they can be asserted to agree.
+/// Compiles the same code twice against a context: once as a script compilation whose globals type is the context and
+/// whose imports are the engine's default imports, and once as the body of <c>Run</c> in a script class.
 /// </summary>
+/// <remarks>
+/// Unlike the engine, which compiles scripts with nullable analysis off and fails only on errors, both sides here use the
+/// same strict options: nullable enabled, every warning wave on and every warning an error. Comparing under the same
+/// strict options shows where the class and the script bind or analyse a member differently, including in nullable
+/// analysis and obsolete warnings, which the engine's options would hide. The script body is compiled inside a block,
+/// so that its variables are locals as in <c>Run</c>, not fields of the script.
+/// </remarks>
 internal sealed class ScriptAndClass
 {
     private static readonly string[] EngineImports = ["System", "System.Collections.Generic", "System.Linq", "System.Threading.Tasks"];

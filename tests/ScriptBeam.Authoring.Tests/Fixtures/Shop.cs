@@ -58,7 +58,10 @@ internal static class Shop
         }
         """;
 
-    /// <summary>The namespaces the engine imports into every script by default.</summary>
+    /// <summary>
+    /// The namespaces the engine imports into every script by default, and the namespace of the base classes, as global
+    /// usings of a project of script classes.
+    /// </summary>
     public const string EngineImports = """
         global using System;
         global using System.Collections.Generic;
