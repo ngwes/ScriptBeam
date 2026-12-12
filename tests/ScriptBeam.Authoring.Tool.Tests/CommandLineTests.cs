@@ -133,7 +133,7 @@ public class CommandLineTests
     [Fact]
     public void Relative_paths_are_taken_from_the_current_folder()
     {
-        using var workspace = new Workspace().Build();
+        using var workspace = new Workspace().Build(new ScriptClass("Discount"));
         workspace.Write("discount.cs", Discount);
         var current = Environment.CurrentDirectory;
 

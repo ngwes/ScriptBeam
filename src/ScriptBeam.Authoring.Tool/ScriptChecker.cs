@@ -1,0 +1,176 @@
+using System.Reflection;
+using System.Runtime.Loader;
+using ScriptBeam.Internal;
+
+namespace ScriptBeam.Authoring.Tool;
+
+/// <summary>
+/// Compiles generated scripts with the engine's own compiler, against the context and result types read from the
+/// compiled assembly of the scripts.
+/// </summary>
+/// <remarks>
+/// The assembly of the scripts, what it depends on and the configured references are loaded into a private,
+/// collectible load context, unloaded on dispose, so that the files are released when the run ends.
+/// </remarks>
+internal sealed class ScriptChecker : IDisposable
+{
+    private static readonly string[] BaseClasses = ["ScriptBeam.Authoring.Script`2", "ScriptBeam.Authoring.AsyncScript`2"];
+
+    private readonly ScriptLoadContext context;
+    private readonly Assembly scripts;
+    private readonly ScriptCompiler compiler;
+
+    private ScriptChecker(ScriptLoadContext context, Assembly scripts, IEnumerable<Assembly> references, IEnumerable<string> imports)
+    {
+        this.context = context;
+        this.scripts = scripts;
+        compiler = new ScriptCompiler(new ReferenceSet(references), imports, emitDebugInformation: false);
+    }
+
+    /// <summary>The file name of the assembly of the scripts.</summary>
+    public string AssemblyFileName => Path.GetFileName(scripts.Location);
+
+    /// <summary>
+    /// Loads the assembly of the scripts and the references. Returns the checker, or the reason a file could not be
+    /// loaded.
+    /// </summary>
+    /// <param name="assemblyPath">The full path of the compiled assembly that holds the script classes.</param>
+    /// <param name="referencePaths">The full paths of the assemblies the engine references.</param>
+    /// <param name="imports">The namespaces the engine imports in addition to its defaults.</param>
+    public static (ScriptChecker? Checker, string? Problem) Open(string assemblyPath, IEnumerable<string> referencePaths, IEnumerable<string> imports)
+    {
+        var context = new ScriptLoadContext(assemblyPath);
+        var (kind, path) = ("assembly", assemblyPath);
+        try
+        {
+            var scripts = context.LoadFromAssemblyPath(assemblyPath);
+            var references = new List<Assembly>();
+            foreach (var reference in referencePaths)
+            {
+                (kind, path) = ("reference", reference);
+                references.Add(context.LoadReference(reference));
+            }
+
+            // The engine's default imports come first, then the configured ones, as in ScriptEngineOptions.Imports.
+            var allImports = new ScriptEngineOptions().Imports.Concat(imports).Distinct(StringComparer.Ordinal).ToArray();
+            return (new ScriptChecker(context, scripts, references, allImports), null);
+        }
+        catch (Exception exception) when (exception is BadImageFormatException or IOException)
+        {
+            context.Unload();
+            return (null, $"The {kind} '{path}' could not be loaded: {exception.Message}");
+        }
+    }
+
+    /// <summary>
+    /// The context and result types of a script class, read from the compiled assembly. Returns the types, or the
+    /// problem that prevents reading them.
+    /// </summary>
+    /// <param name="classFullName">The full name of the script class.</param>
+    /// <param name="problem">When no types are returned, why.</param>
+    public (Type Context, Type Result)? TypesOf(string classFullName, out string? problem)
+    {
+        problem = null;
+        try
+        {
+            var type = scripts.GetType(classFullName, throwOnError: false);
+            if (type?.BaseType is { IsGenericType: true } baseType &&
+                BaseClasses.Contains(baseType.GetGenericTypeDefinition().FullName, StringComparer.Ordinal))
+            {
+                var arguments = baseType.GetGenericArguments();
+                return (arguments[0], arguments[1]);
+            }
+        }
+        catch (Exception exception) when (exception is IOException or TypeLoadException or BadImageFormatException)
+        {
+            problem = $"The types of the script class '{classFullName}' could not be loaded from '{AssemblyFileName}': {exception.Message}";
+            return null;
+        }
+
+        problem = $"The script class '{classFullName}' is not in '{AssemblyFileName}' as a class deriving from " +
+            "Script<TContext, TResult> or AsyncScript<TContext, TResult>: build the project of the scripts, then run the tool again";
+        return null;
+    }
+
+    /// <summary>Compiles a script as the engine compiles it, and returns its compile errors.</summary>
+    /// <param name="code">The text of the script.</param>
+    /// <param name="contextType">The type of the context.</param>
+    /// <param name="resultType">The type of the result.</param>
+    public IReadOnlyList<ScriptError> Check(string code, Type contextType, Type resultType)
+    {
+        try
+        {
+            compiler.Compile(code, contextType, resultType, CancellationToken.None);
+            return [];
+        }
+        catch (ScriptCompilationException exception)
+        {
+            return exception.Errors;
+        }
+    }
+
+    /// <summary>Unloads the assemblies, so that their files are released once nothing uses their types.</summary>
+    public void Dispose() => context.Unload();
+
+    /// <summary>
+    /// Loads the assembly of the scripts and what it depends on from its own folder, apart from the tool's assemblies.
+    /// The .NET assemblies come from the runtime the tool runs on.
+    /// </summary>
+    private sealed class ScriptLoadContext : AssemblyLoadContext
+    {
+        private readonly AssemblyDependencyResolver? resolver;
+        private readonly string folder;
+        private readonly Dictionary<string, string> references = new(StringComparer.OrdinalIgnoreCase);
+
+        public ScriptLoadContext(string assemblyPath)
+            : base("ScriptBeam.Authoring.Tool scripts", isCollectible: true)
+        {
+            folder = Path.GetDirectoryName(assemblyPath)!;
+            try
+            {
+                resolver = new AssemblyDependencyResolver(assemblyPath);
+            }
+            catch (InvalidOperationException)
+            {
+                // Without the information of the build, dependencies are looked for in the folder of the assembly.
+                resolver = null;
+            }
+        }
+
+        /// <summary>
+        /// Loads a configured reference. An assembly of the same name already loaded, as a dependency of the scripts,
+        /// is used instead.
+        /// </summary>
+        public Assembly LoadReference(string path)
+        {
+            var name = AssemblyName.GetAssemblyName(path);
+            if (Assemblies.FirstOrDefault(loaded => string.Equals(loaded.GetName().Name, name.Name, StringComparison.OrdinalIgnoreCase)) is { } existing)
+            {
+                return existing;
+            }
+
+            references[name.Name!] = path;
+            return LoadFromAssemblyPath(path);
+        }
+
+        protected override Assembly? Load(AssemblyName name)
+        {
+            foreach (var path in Candidates(name))
+            {
+                if (path is not null && File.Exists(path))
+                {
+                    return LoadFromAssemblyPath(path);
+                }
+            }
+
+            return null;
+        }
+
+        private IEnumerable<string?> Candidates(AssemblyName name)
+        {
+            yield return resolver?.ResolveAssemblyToPath(name);
+            yield return Path.Combine(folder, name.Name + ".dll");
+            yield return name.Name is not null && references.TryGetValue(name.Name, out var reference) ? reference : null;
+        }
+    }
+}
