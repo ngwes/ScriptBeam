@@ -20,7 +20,7 @@ const docsDir = path.join(siteDir, 'src/content/docs');
 // `##` titles, lower-cased, whose sections stay on the start page rather than getting separate pages
 const HOME_SECTIONS = new Set(['how it works', 'install']);
 // Lower-cased `##` title -> file name to use for its page, for titles whose slug would be unwieldy
-const PAGE_NAMES = new Map();
+const PAGE_NAMES = new Map([['writing scripts as c# classes', 'script-classes']]);
 
 // Strips a heading down to the words GitHub derives its anchor from: link targets, backticks and
 // backslash escapes do not count
