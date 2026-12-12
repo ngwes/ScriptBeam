@@ -8,5 +8,6 @@
     <Project Path="tests/ScriptBeam.Authoring.Tests/ScriptBeam.Authoring.Tests.csproj" />
     <Project Path="tests/ScriptBeam.Tests/ScriptBeam.Tests.csproj" />
     <Project Path="tests/ScriptBeam.Authoring.Tool.Tests/ScriptBeam.Authoring.Tool.Tests.csproj" />
+    <Project Path="tests/ScriptBeam.Authoring.Package.Tests/ScriptBeam.Authoring.Package.Tests.csproj" />
   </Folder>
 </Solution>
