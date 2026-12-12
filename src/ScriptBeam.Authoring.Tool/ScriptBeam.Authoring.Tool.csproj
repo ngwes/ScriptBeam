@@ -25,8 +25,13 @@
 
   <!-- The files the tool needs to run, as a framework-dependent publish would copy them, without symbols and
        documentation. The ScriptBeam.Authoring package puts them under tools/. Each file has its path in the folder of
-       the tool in the RelativePath metadata. -->
-  <Target Name="GetToolPackageFiles" DependsOnTargets="ComputeResolvedFilesToPublishList" Returns="@(_ToolPackageFile)">
+       the tool in the RelativePath metadata. The references are resolved first: the files of the projects the tool
+       references are only known then, and a pack without a build does not resolve them. -->
+  <PropertyGroup Condition="'$(NoBuild)' == 'true'">
+    <BuildProjectReferences>false</BuildProjectReferences>
+  </PropertyGroup>
+
+  <Target Name="GetToolPackageFiles" DependsOnTargets="ResolveReferences;ComputeResolvedFilesToPublishList" Returns="@(_ToolPackageFile)">
     <ItemGroup>
       <_ToolPackageFile Include="@(ResolvedFileToPublish)" Condition="'%(Extension)' != '.pdb' and '%(Extension)' != '.xml'" />
     </ItemGroup>
