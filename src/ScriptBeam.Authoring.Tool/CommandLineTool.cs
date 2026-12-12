@@ -29,6 +29,12 @@ internal static class CommandLineTool
     public static int Run(string[] args, TextWriter output, TextWriter error)
     {
         var (options, problem) = ToolOptions.Parse(args);
+        if (options is null && problem is null)
+        {
+            output.WriteLine(ToolOptions.Usage);
+            return 0;
+        }
+
         if (options is null)
         {
             return UsageError(error, problem!);

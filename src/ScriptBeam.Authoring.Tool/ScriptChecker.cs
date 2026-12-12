@@ -36,7 +36,7 @@ internal sealed class ScriptChecker : IDisposable
     /// </summary>
     /// <param name="assemblyPath">The full path of the compiled assembly that holds the script classes.</param>
     /// <param name="referencePaths">The full paths of the assemblies the engine references.</param>
-    /// <param name="imports">The namespaces the engine imports in addition to its defaults.</param>
+    /// <param name="imports">Every namespace the engine imports, its defaults included when it uses them.</param>
     public static (ScriptChecker? Checker, string? Problem) Open(string assemblyPath, IEnumerable<string> referencePaths, IEnumerable<string> imports)
     {
         var context = new ScriptLoadContext(assemblyPath);
@@ -51,9 +51,7 @@ internal sealed class ScriptChecker : IDisposable
                 references.Add(context.LoadReference(reference));
             }
 
-            // The engine's default imports come first, then the configured ones, as in ScriptEngineOptions.Imports.
-            var allImports = new ScriptEngineOptions().Imports.Concat(imports).Distinct(StringComparer.Ordinal).ToArray();
-            return (new ScriptChecker(context, scripts, references, allImports), null);
+            return (new ScriptChecker(context, scripts, references, imports), null);
         }
         catch (Exception exception) when (exception is BadImageFormatException or IOException)
         {

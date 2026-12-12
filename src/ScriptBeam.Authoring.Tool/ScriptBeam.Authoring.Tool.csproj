@@ -5,8 +5,9 @@
     <TargetFramework>net10.0</TargetFramework>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <IsPackable>false</IsPackable>
-    <!-- The tool loads the assembly of the scripts it checks: keep running on a newer runtime than it was built for. -->
-    <RollForward>LatestMajor</RollForward>
+    <!-- Scripts are checked against the framework the tool runs on. Run on .NET 10, the framework the engine targets;
+         only when no .NET 10 runtime is installed, on the lowest newer major version that is. -->
+    <RollForward>Major</RollForward>
   </PropertyGroup>
 
   <!-- In Release builds, paths under the repository are written as /_/ in the assembly and its PDB. -->

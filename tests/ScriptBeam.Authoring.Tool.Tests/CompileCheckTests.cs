@@ -172,6 +172,25 @@ public class CompileCheckTests
     }
 
     [Fact]
+    public void Without_the_default_imports_only_the_given_imports_are_available()
+    {
+        using var workspace = new Workspace().Build(new ScriptClass("Discount"));
+        var path = workspace.Write("discount.cs", """
+            partial class Discount : Script<Shop.DiscountContext, decimal>
+            {
+                protected override decimal Run() => new List<int> { 1, 2 }.Count;
+            }
+            """);
+
+        var without = workspace.Run("--no-default-imports");
+        var with = workspace.Run("--no-default-imports", "--import", "System.Collections.Generic");
+
+        Assert.Equal(1, without.ExitCode);
+        Assert.StartsWith($"{path}(3,45): error CS0246: The type or namespace name 'List<>' could not be found", without.Lines[0], StringComparison.Ordinal);
+        AssertGenerated(with);
+    }
+
+    [Fact]
     public void Several_imports_can_be_given()
     {
         using var workspace = new Workspace().Build(new ScriptClass("Note", Result: "string"));
