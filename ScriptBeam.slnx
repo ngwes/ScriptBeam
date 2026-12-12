@@ -1,9 +1,11 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/ScriptBeam.Authoring/ScriptBeam.Authoring.csproj" />
     <Project Path="src/ScriptBeam/ScriptBeam.csproj" />
     <Project Path="src/ScriptBeam.Authoring.Tool/ScriptBeam.Authoring.Tool.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/ScriptBeam.Authoring.Tests/ScriptBeam.Authoring.Tests.csproj" />
     <Project Path="tests/ScriptBeam.Tests/ScriptBeam.Tests.csproj" />
     <Project Path="tests/ScriptBeam.Authoring.Tool.Tests/ScriptBeam.Authoring.Tool.Tests.csproj" />
   </Folder>
