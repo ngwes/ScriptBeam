@@ -34,6 +34,7 @@
   -->
   <Target Name="GenerateScriptBeamScripts"
           AfterTargets="Build"
+          DependsOnTargets="_QuoteScriptBeamArguments"
           Condition="'$(ScriptBeamGenerateScripts)' != 'false' and '$(DesignTimeBuild)' != 'true'">
 
     <Error Condition="'$(Language)' != 'C#'"
@@ -62,7 +63,7 @@
       <!-- Separators written either way work on every operating system. -->
       <_ScriptBeamScriptsFolder Condition="!$([MSBuild]::IsOSPlatform('Windows'))">$(_ScriptBeamScriptsFolder.Replace('\', '/'))</_ScriptBeamScriptsFolder>
       <_ScriptBeamOutputFolder Condition="!$([MSBuild]::IsOSPlatform('Windows'))">$(_ScriptBeamOutputFolder.Replace('\', '/'))</_ScriptBeamOutputFolder>
-      <!-- Full paths without a final separator, which would escape the closing quote on the command line. -->
+      <!-- Full paths without a final separator, which would escape the closing quote on the command line of Windows. -->
       <_ScriptBeamScriptsFolder>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(_ScriptBeamScriptsFolder)').TrimEnd('\').TrimEnd('/'))</_ScriptBeamScriptsFolder>
       <_ScriptBeamOutputFolder>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(_ScriptBeamOutputFolder)').TrimEnd('\').TrimEnd('/'))</_ScriptBeamOutputFolder>
     </PropertyGroup>
@@ -70,11 +71,15 @@
     <Error Condition="!Exists('$(_ScriptBeamScriptsFolder)')"
            Text="The folder of the script classes '$(_ScriptBeamScriptsFolder)' does not exist: create it, or set the property ScriptBeamScriptsFolder to the folder that holds the script classes." />
 
+    <!-- The command, with every argument quoted so that the shell passes it unchanged (see _ScriptBeamQuote). -->
     <PropertyGroup>
-      <_ScriptBeamCommand>"$(_ScriptBeamDotnet)" "$(_ScriptBeamTool)" --input "$(_ScriptBeamScriptsFolder)" --output "$(_ScriptBeamOutputFolder)" --assembly "$(TargetPath)"</_ScriptBeamCommand>
+      <_ScriptBeamCommand>$(_ScriptBeamQuote)$(_ScriptBeamDotnet.Replace(`$(_ScriptBeamQuoteFind)`, `$(_ScriptBeamQuoteReplace)`))$(_ScriptBeamQuote)</_ScriptBeamCommand>
+      <_ScriptBeamCommand>$(_ScriptBeamCommand) $(_ScriptBeamQuote)$(_ScriptBeamTool.Replace(`$(_ScriptBeamQuoteFind)`, `$(_ScriptBeamQuoteReplace)`))$(_ScriptBeamQuote)</_ScriptBeamCommand>
+      <_ScriptBeamCommand>$(_ScriptBeamCommand) --input $(_ScriptBeamQuote)$(_ScriptBeamScriptsFolder.Replace(`$(_ScriptBeamQuoteFind)`, `$(_ScriptBeamQuoteReplace)`))$(_ScriptBeamQuote)</_ScriptBeamCommand>
+      <_ScriptBeamCommand>$(_ScriptBeamCommand) --output $(_ScriptBeamQuote)$(_ScriptBeamOutputFolder.Replace(`$(_ScriptBeamQuoteFind)`, `$(_ScriptBeamQuoteReplace)`))$(_ScriptBeamQuote)</_ScriptBeamCommand>
+      <_ScriptBeamCommand>$(_ScriptBeamCommand) --assembly $(_ScriptBeamQuote)$(TargetPath.Replace(`$(_ScriptBeamQuoteFind)`, `$(_ScriptBeamQuoteReplace)`))$(_ScriptBeamQuote)</_ScriptBeamCommand>
       <_ScriptBeamCommand Condition="'$(ScriptBeamDefaultImports)' == 'false'">$(_ScriptBeamCommand) --no-default-imports</_ScriptBeamCommand>
-      <_ScriptBeamCommand Condition="'@(ScriptBeamImport)' != ''">$(_ScriptBeamCommand) @(ScriptBeamImport->'--import "%(Identity)"', ' ')</_ScriptBeamCommand>
-      <_ScriptBeamCommand Condition="'@(ScriptBeamReference)' != ''">$(_ScriptBeamCommand) @(ScriptBeamReference->'--reference "%(FullPath)"', ' ')</_ScriptBeamCommand>
+      <_ScriptBeamCommand Condition="'@(_ScriptBeamQuotedArgument)' != ''">$(_ScriptBeamCommand) @(_ScriptBeamQuotedArgument->'%(Identity) %(Text)', ' ')</_ScriptBeamCommand>
     </PropertyGroup>
 
     <!-- Each problem is a line in the compiler's format, which Exec reports as a build error. -->
@@ -99,6 +104,44 @@
 
     <Error Condition="'$(_ScriptBeamExitCode)' != '0'"
            Text="ScriptBeam.Authoring could not generate the scripts: $(_ScriptBeamReason)" />
+  </Target>
+
+  <!--
+    Exec runs the command through cmd.exe on Windows, which expands %NAME% even inside double quotes, and through sh
+    elsewhere, which expands nothing inside single quotes. So each argument is put in double quotes with every % doubled
+    on Windows, and in single quotes with every ' written as '"'"' elsewhere.
+  -->
+  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
+    <_ScriptBeamQuote>"</_ScriptBeamQuote>
+    <_ScriptBeamQuoteFind>%25</_ScriptBeamQuoteFind>
+    <_ScriptBeamQuoteReplace>%25%25</_ScriptBeamQuoteReplace>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="!$([MSBuild]::IsOSPlatform('Windows'))">
+    <_ScriptBeamQuote>'</_ScriptBeamQuote>
+    <_ScriptBeamQuoteFind>'</_ScriptBeamQuoteFind>
+    <_ScriptBeamQuoteReplace>'"'"'</_ScriptBeamQuoteReplace>
+  </PropertyGroup>
+
+  <!-- The ScriptBeamImport and ScriptBeamReference arguments, quoted one at a time: each value goes through a property,
+       so that no character of it is read as MSBuild syntax. -->
+  <Target Name="_ListScriptBeamItemArguments">
+    <ItemGroup>
+      <_ScriptBeamItemArgument Include="@(ScriptBeamImport)" Option="--import" />
+      <_ScriptBeamItemArgument Include="@(ScriptBeamReference->'%(FullPath)')" Option="--reference" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="_QuoteScriptBeamArguments"
+          DependsOnTargets="_ListScriptBeamItemArguments"
+          Outputs="%(_ScriptBeamItemArgument.Option)|%(_ScriptBeamItemArgument.Identity)">
+    <PropertyGroup>
+      <_ScriptBeamItemValue>%(_ScriptBeamItemArgument.Identity)</_ScriptBeamItemValue>
+    </PropertyGroup>
+    <ItemGroup>
+      <_ScriptBeamQuotedArgument Include="%(_ScriptBeamItemArgument.Option)"
+                                 Text="$(_ScriptBeamQuote)$(_ScriptBeamItemValue.Replace(`$(_ScriptBeamQuoteFind)`, `$(_ScriptBeamQuoteReplace)`))$(_ScriptBeamQuote)" />
+    </ItemGroup>
   </Target>
 
 </Project>
