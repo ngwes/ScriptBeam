@@ -17,9 +17,13 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Only the engine, which runs the generated scripts. The package under test is packed by the tests themselves
-         and reached through a package feed, never through a project reference. -->
+    <!-- The engine runs the generated scripts. The package under test is packed by the tests themselves and reached
+         through a package feed, never through a project reference. -->
     <ProjectReference Include="..\..\src\ScriptBeam\ScriptBeam.csproj" />
+    <!-- For the order of the build only: the projects the tests pack are built before the tests, so that the tests
+         never pack a project the same build is still building. -->
+    <ProjectReference Include="..\..\src\ScriptBeam.Authoring\ScriptBeam.Authoring.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <ProjectReference Include="..\..\src\ScriptBeam.Authoring.Tool\ScriptBeam.Authoring.Tool.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
   </ItemGroup>
 
 </Project>

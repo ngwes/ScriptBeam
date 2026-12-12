@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Reflection;
 using System.Xml.Linq;
 
 namespace ScriptBeam.Authoring.Package.Tests.Fixtures;
@@ -29,9 +30,9 @@ public sealed class PackageFeed
         AppDomain.CurrentDomain.ProcessExit += (_, _) => root.Dispose();
         Directory.CreateDirectory(Feed);
         Directory.CreateDirectory(Packages);
-        AuthoringPackage = Pack("src/ScriptBeam.Authoring/ScriptBeam.Authoring.csproj", Feed, AuthoringId);
+        AuthoringPackage = Pack(PackedProjects[0], Feed, AuthoringId);
         Version = Nuspec.Metadata(ReadNuspec(AuthoringPackage), "version")!;
-        enginePackage = new(() => Pack("src/ScriptBeam/ScriptBeam.csproj", Path.Combine(root.FullPath, "engine"), EngineId));
+        enginePackage = new(() => Pack(PackedProjects[1], Path.Combine(root.FullPath, "engine"), EngineId));
     }
 
     /// <summary>The packages, packed on first use.</summary>
@@ -78,9 +79,21 @@ public sealed class PackageFeed
         return bytes.ToArray();
     }
 
+    /// <summary>The projects the tests pack, relative to the root of the repository.</summary>
+    public static readonly string[] PackedProjects = ["src/ScriptBeam.Authoring/ScriptBeam.Authoring.csproj", "src/ScriptBeam/ScriptBeam.csproj"];
+
+    /// <summary>
+    /// Whether the tests were built in Release. The packages are always packed in Release, where the paths of the
+    /// machine are mapped; when the tests were built in Release too, the projects they reference for that purpose
+    /// are already built, and are packed without building them again.
+    /// </summary>
+    public static bool PacksWhatIsBuilt { get; } =
+        typeof(PackageFeed).Assembly.GetCustomAttribute<AssemblyConfigurationAttribute>()?.Configuration == "Release";
+
     private static string Pack(string project, string output, string id)
     {
-        var result = DotNet.Run(Repo.Root, "pack", Path.Combine(Repo.Root, project), "-c", "Release", "-o", output, "--disable-build-servers", "-nologo", "-tl:off");
+        string[] arguments = ["pack", Path.Combine(Repo.Root, project), "-c", "Release", "-o", output, "--disable-build-servers", "-nologo", "-tl:off"];
+        var result = DotNet.RunInRepository(Repo.Root, PacksWhatIsBuilt ? [.. arguments, "--no-build"] : arguments);
         if (result.ExitCode != 0)
         {
             throw new InvalidOperationException($"The package {id} could not be packed. {result}");

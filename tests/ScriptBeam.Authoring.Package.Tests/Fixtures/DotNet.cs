@@ -30,8 +30,42 @@ public static class DotNet
     /// <summary>The <c>dotnet</c> host that runs the tests, or the one on the path.</summary>
     public static string Host { get; } = FindHost();
 
-    /// <summary>Runs <c>dotnet</c> with these arguments in a folder, and waits for it to end.</summary>
-    public static CommandResult Run(string workingFolder, params string[] arguments)
+    /// <summary>
+    /// Runs <c>dotnet</c> on a test solution, in an environment cleared of the settings of the build that runs the
+    /// tests (see <see cref="Isolate"/>), and waits for it to end.
+    /// </summary>
+    public static CommandResult Run(string workingFolder, params string[] arguments) => Run(workingFolder, isolated: true, arguments);
+
+    /// <summary>Runs <c>dotnet</c> on the repository, in the environment of the tests as it is, and waits for it to end.</summary>
+    public static CommandResult RunInRepository(string workingFolder, params string[] arguments) => Run(workingFolder, isolated: false, arguments);
+
+    /// <summary>
+    /// Clears an environment of what would make a build of a test solution depend on the machine or on the build
+    /// that runs the tests: the MSBuild, test platform and NuGet variables, and the dotnet host of that build. Adds
+    /// settings that keep the output plain, in English, and leave no build server running.
+    /// </summary>
+    public static void Isolate(IDictionary<string, string?> environment)
+    {
+        foreach (var name in environment.Keys.ToList())
+        {
+            if (name.StartsWith("MSBuild", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("VSTEST", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("NUGET_", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("DOTNET_HOST_PATH", StringComparison.OrdinalIgnoreCase))
+            {
+                environment.Remove(name);
+            }
+        }
+
+        environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
+        environment["DOTNET_NOLOGO"] = "1";
+        environment["DOTNET_SKIP_FIRST_TIME_EXPERIENCE"] = "1";
+        environment["DOTNET_CLI_UI_LANGUAGE"] = "en";
+        environment["MSBUILDDISABLENODEREUSE"] = "1";
+    }
+
+    /// <summary>How <c>dotnet</c> is started: isolated for a test solution, in the environment of the tests for the repository.</summary>
+    public static ProcessStartInfo StartInfo(string workingFolder, bool isolated, IEnumerable<string> arguments)
     {
         var start = new ProcessStartInfo(Host)
         {
@@ -47,23 +81,17 @@ public static class DotNet
             start.ArgumentList.Add(argument);
         }
 
-        // The test host runs inside a build of its own; none of the settings of that build may reach this one.
-        foreach (var name in Environment.GetEnvironmentVariables().Keys.Cast<string>())
+        if (isolated)
         {
-            if (name.StartsWith("MSBuild", StringComparison.OrdinalIgnoreCase)
-                || name.StartsWith("VSTEST", StringComparison.OrdinalIgnoreCase)
-                || name.StartsWith("NUGET_", StringComparison.OrdinalIgnoreCase)
-                || name.Equals("DOTNET_HOST_PATH", StringComparison.OrdinalIgnoreCase))
-            {
-                start.Environment.Remove(name);
-            }
+            Isolate(start.Environment);
         }
 
-        start.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
-        start.Environment["DOTNET_NOLOGO"] = "1";
-        start.Environment["DOTNET_SKIP_FIRST_TIME_EXPERIENCE"] = "1";
-        start.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en";
-        start.Environment["MSBUILDDISABLENODEREUSE"] = "1";
+        return start;
+    }
+
+    private static CommandResult Run(string workingFolder, bool isolated, string[] arguments)
+    {
+        var start = StartInfo(workingFolder, isolated, arguments);
 
         var output = new StringBuilder();
         using var process = new Process { StartInfo = start };
