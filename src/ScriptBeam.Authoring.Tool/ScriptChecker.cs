@@ -73,15 +73,20 @@ internal sealed class ScriptChecker : IDisposable
         problem = null;
         try
         {
-            var type = scripts.GetType(classFullName, throwOnError: false);
-            if (type?.BaseType is { IsGenericType: true } baseType &&
+            // Throwing, so that a class whose dependencies do not load is not taken for a missing class.
+            var type = scripts.GetType(classFullName, throwOnError: true)!;
+            if (type.BaseType is { IsGenericType: true } baseType &&
                 BaseClasses.Contains(baseType.GetGenericTypeDefinition().FullName, StringComparer.Ordinal))
             {
                 var arguments = baseType.GetGenericArguments();
                 return (arguments[0], arguments[1]);
             }
         }
-        catch (Exception exception) when (exception is IOException or TypeLoadException or BadImageFormatException)
+        catch (TypeLoadException)
+        {
+            // The class is not in the assembly.
+        }
+        catch (Exception exception) when (exception is IOException or BadImageFormatException)
         {
             problem = $"The types of the script class '{classFullName}' could not be loaded from '{AssemblyFileName}': {exception.Message}";
             return null;

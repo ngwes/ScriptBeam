@@ -138,12 +138,16 @@ internal static class CommandLineTool
 
     /// <summary>
     /// Makes the <c>.csx</c> files of the output folder those of this run: removes the others, then writes each
-    /// script whose content differs from the file on disk.
+    /// script whose content differs from the file on disk. The output folder exists afterwards, even with no script.
     /// </summary>
     private static void Write(string outputFolder, List<GeneratedScript> scripts, TextWriter output)
     {
         var removed = 0;
-        if (Directory.Exists(outputFolder))
+        if (!Directory.Exists(outputFolder))
+        {
+            Directory.CreateDirectory(outputFolder);
+        }
+        else
         {
             var current = scripts.Select(script => FullPath(outputFolder, script.Target)).ToHashSet(PathComparer);
             var stale = Directory.EnumerateFiles(outputFolder, "*", SearchOption.AllDirectories)

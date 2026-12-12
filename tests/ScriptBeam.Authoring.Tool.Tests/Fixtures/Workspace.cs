@@ -37,7 +37,7 @@ public sealed class Workspace : IDisposable
     /// <summary>Writes a script source under the input folder and returns its full path.</summary>
     public string Write(string relativePath, string text)
     {
-        var path = Path.Combine(Input, relativePath);
+        var path = Path.GetFullPath(Path.Combine(Input, relativePath));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, text, Utf8);
         return path;
@@ -55,9 +55,12 @@ public sealed class Workspace : IDisposable
     public string ReadOutput(string relativePath) => File.ReadAllText(Path.Combine(Output, relativePath), Utf8);
 
     /// <summary>Builds the assembly of the scripts with these classes.</summary>
-    public Workspace Build(params ScriptClass[] classes)
+    public Workspace Build(params ScriptClass[] classes) => Build([], classes);
+
+    /// <summary>Builds the assembly of the scripts with these classes, referencing further assemblies.</summary>
+    public Workspace Build(string[] references, params ScriptClass[] classes)
     {
-        ShopAssemblies.BuildScripts(Bin, classes);
+        ShopAssemblies.BuildScripts(Bin, classes, references);
         return this;
     }
 
