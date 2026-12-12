@@ -22,6 +22,12 @@ public sealed class TempFolder : IDisposable
             {
                 if (Directory.Exists(Path))
                 {
+                    // Read-only files cannot be deleted on Windows. Links are not followed.
+                    foreach (var file in new DirectoryInfo(Path).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
+                    {
+                        file.Attributes &= ~FileAttributes.ReadOnly;
+                    }
+
                     Directory.Delete(Path, recursive: true);
                 }
 

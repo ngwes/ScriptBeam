@@ -53,7 +53,7 @@ internal sealed class ScriptChecker : IDisposable
 
             return (new ScriptChecker(context, scripts, references, imports), null);
         }
-        catch (Exception exception) when (exception is BadImageFormatException or IOException)
+        catch (Exception exception) when (exception is BadImageFormatException or IOException or UnauthorizedAccessException)
         {
             context.Unload();
             return (null, $"The {kind} '{path}' could not be loaded: {exception.Message}");

@@ -1,5 +1,5 @@
 using System.Runtime.CompilerServices;
-using System.Text;
+using System.Security;
 
 namespace ScriptBeam.Authoring.Tool;
 
@@ -9,45 +9,53 @@ namespace ScriptBeam.Authoring.Tool;
 /// </summary>
 /// <remarks>
 /// Every problem is written to standard output as one line in the compiler's format,
-/// <c>file(line,column): error CODE: message</c>, pointing at the <c>.cs</c> file. When any script has a problem,
-/// nothing is written and nothing is deleted. Otherwise the <c>.csx</c> files of the output folder become exactly
-/// those of this run: any other <c>.csx</c> file there is deleted, and files that are not <c>.csx</c> are not touched.
+/// <c>file(line,column): error CODE: message</c>, pointing at the <c>.cs</c> file, or <c>path: error: message</c> for
+/// a file that could not be read or written. When any script has a problem, nothing is written and nothing is
+/// deleted. Otherwise the <c>.csx</c> files of the output folder become exactly those of this run (see
+/// <see cref="OutputFolder"/>). A failure of the file system is one error line, never a stack trace.
 /// </remarks>
 internal static class CommandLineTool
 {
-    private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
-
-    // File names compare as the file system usually does on the platform.
-    private static readonly StringComparer PathComparer =
-        OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-
     /// <summary>Runs the tool.</summary>
     /// <param name="args">The command-line arguments.</param>
     /// <param name="output">Receives the problems found and the progress lines.</param>
     /// <param name="error">Receives the usage errors.</param>
-    /// <returns>0 when every script was generated and checked, 1 when at least one was not, 2 for a usage error.</returns>
-    public static int Run(string[] args, TextWriter output, TextWriter error)
+    /// <returns>
+    /// 0 when every script was generated and checked, or the usage was asked for; 1 when a script has a problem or
+    /// the work failed; 2 for a problem with the arguments.
+    /// </returns>
+    public static int Run(string[] args, TextWriter output, TextWriter error) => Run(args, output, error, beforeTemporaryWrite: null);
+
+    /// <summary>Runs the tool, calling a hook before each temporary file of the output folder is written.</summary>
+    internal static int Run(string[] args, TextWriter output, TextWriter error, Action<string>? beforeTemporaryWrite)
     {
-        var (options, problem) = ToolOptions.Parse(args);
-        if (options is null && problem is null)
+        try
         {
-            output.WriteLine(ToolOptions.Usage);
-            return 0;
-        }
+            var (options, problem) = ToolOptions.Parse(args);
+            if (options is null && problem is null)
+            {
+                output.WriteLine(ToolOptions.Usage);
+                return 0;
+            }
 
-        if (options is null)
+            if (options is null)
+            {
+                return UsageError(error, problem!);
+            }
+
+            var (scripts, loadProblem) = Generate(options, output);
+            if (scripts is null)
+            {
+                return loadProblem is null ? 1 : UsageError(error, loadProblem);
+            }
+
+            return new OutputFolder(options.Output, beforeTemporaryWrite).Update(scripts, output);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SecurityException)
         {
-            return UsageError(error, problem!);
+            output.WriteLine($"ScriptBeam.Authoring.Tool: error: {exception.Message}");
+            return 1;
         }
-
-        var (scripts, loadProblem) = Generate(options, output);
-        if (scripts is null)
-        {
-            return loadProblem is null ? 1 : UsageError(error, loadProblem);
-        }
-
-        Write(options.Output, scripts, output);
-        return 0;
     }
 
     /// <summary>
@@ -66,11 +74,21 @@ internal static class CommandLineTool
 
         using (checker)
         {
-            var sources = Directory.EnumerateFiles(options.Input, "*", SearchOption.AllDirectories)
-                .Where(path => PathComparer.Equals(Path.GetExtension(path), ".cs"))
-                .Select(path => (Path: path, Relative: Path.GetRelativePath(options.Input, path).Replace('\\', '/')))
-                .OrderBy(source => source.Relative, StringComparer.Ordinal)
-                .ToList();
+            List<(string Path, string Relative)> sources;
+            try
+            {
+                sources = Directory.EnumerateFiles(options.Input, "*", SearchOption.AllDirectories)
+                    .Where(path => Paths.Comparer.Equals(Path.GetExtension(path), ".cs"))
+                    .Select(path => (Path: path, Relative: Path.GetRelativePath(options.Input, path).Replace('\\', '/')))
+                    .OrderBy(source => source.Relative, StringComparer.Ordinal)
+                    .ToList();
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                output.WriteLine($"{options.Input}: error: The input folder could not be read: {exception.Message}");
+                output.WriteLine($"Nothing was written to '{options.Output}'.");
+                return (null, null);
+            }
 
             var failed = 0;
             var scripts = new List<GeneratedScript>();
@@ -153,61 +171,6 @@ internal static class CommandLineTool
         return errors.Count == 0 ? script.Text : null;
     }
 
-    /// <summary>
-    /// Makes the <c>.csx</c> files of the output folder those of this run: removes the others, then writes each
-    /// script whose content differs from the file on disk. The output folder exists afterwards, even with no script.
-    /// </summary>
-    private static void Write(string outputFolder, List<GeneratedScript> scripts, TextWriter output)
-    {
-        var removed = 0;
-        if (!Directory.Exists(outputFolder))
-        {
-            Directory.CreateDirectory(outputFolder);
-        }
-        else
-        {
-            var current = scripts.Select(script => FullPath(outputFolder, script.Target)).ToHashSet(PathComparer);
-            var stale = Directory.EnumerateFiles(outputFolder, "*", SearchOption.AllDirectories)
-                .Where(path => PathComparer.Equals(Path.GetExtension(path), ".csx") && !current.Contains(path))
-                .Select(path => (Path: path, Relative: Path.GetRelativePath(outputFolder, path).Replace('\\', '/')))
-                .OrderBy(file => file.Relative, StringComparer.Ordinal)
-                .ToList();
-            foreach (var (path, relative) in stale)
-            {
-                File.Delete(path);
-                removed++;
-                output.WriteLine($"{relative} (removed: no .cs file generates it)");
-
-                // Folders left empty by the removal go too, up to but not including the output folder.
-                for (var folder = Path.GetDirectoryName(path);
-                     folder is not null && !PathComparer.Equals(folder, outputFolder) && !Directory.EnumerateFileSystemEntries(folder).Any();
-                     folder = Path.GetDirectoryName(folder))
-                {
-                    Directory.Delete(folder);
-                }
-            }
-        }
-
-        foreach (var script in scripts)
-        {
-            var path = FullPath(outputFolder, script.Target);
-            var bytes = Utf8.GetBytes(script.Text);
-            var unchanged = File.Exists(path) && File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes);
-            if (!unchanged)
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                File.WriteAllBytes(path, bytes);
-            }
-
-            output.WriteLine($"{script.Source} -> {script.Target} ({(unchanged ? "unchanged" : "written")})");
-        }
-
-        output.WriteLine($"{scripts.Count} script(s) generated and checked" + (removed > 0 ? $", {removed} removed." : "."));
-    }
-
-    // The full path of a file of the output folder, with the separators of the platform.
-    private static string FullPath(string outputFolder, string target) => Path.GetFullPath(Path.Combine(outputFolder, target));
-
     private static void Report(TextWriter output, string path, int line, int column, string code, string message) =>
         output.WriteLine($"{path}({line},{column}): error {code}: {message}");
 
@@ -218,10 +181,4 @@ internal static class CommandLineTool
         error.WriteLine(ToolOptions.Usage);
         return 2;
     }
-
-    /// <summary>A script ready to be written.</summary>
-    /// <param name="Source">The path of the <c>.cs</c> file, relative to the input folder, with <c>/</c>.</param>
-    /// <param name="Target">The path of the <c>.csx</c> file, relative to the output folder, with <c>/</c>.</param>
-    /// <param name="Text">The text of the script.</param>
-    private sealed record GeneratedScript(string Source, string Target, string Text);
 }
