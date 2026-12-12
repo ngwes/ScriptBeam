@@ -1,0 +1,16 @@
+<Project>
+
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)..'))" />
+
+  <!-- The packages ScriptBeam and ScriptBeam.Authoring are released together, with this version. -->
+  <PropertyGroup>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+
+  <!-- In Release builds, paths under the repository are written as /_/ in the assemblies and their PDBs, so that none
+       carries a path of the machine that built them. Debug builds keep real paths, so a debugger finds the sources. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../'))=/_/</PathMap>
+  </PropertyGroup>
+
+</Project>

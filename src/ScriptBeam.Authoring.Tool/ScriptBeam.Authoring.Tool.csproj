@@ -10,11 +10,6 @@
     <RollForward>Major</RollForward>
   </PropertyGroup>
 
-  <!-- In Release builds, paths under the repository are written as /_/ in the assembly and its PDB. -->
-  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
-    <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../'))=/_/</PathMap>
-  </PropertyGroup>
-
   <ItemGroup>
     <!-- The engine's own compiler checks every generated script, so the check cannot drift from the engine. -->
     <ProjectReference Include="..\ScriptBeam\ScriptBeam.csproj" />
