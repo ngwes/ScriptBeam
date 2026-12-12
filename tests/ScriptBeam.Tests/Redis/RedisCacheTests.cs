@@ -61,7 +61,7 @@ public sealed class RedisCacheTests(RedisCacheTests.Server redis, ITestOutputHel
     [Fact]
     public async Task The_configured_expiry_reaches_Redis()
     {
-        var expiry = TimeSpan.FromSeconds(3);
+        var expiry = TimeSpan.FromSeconds(10);
         var app = App(options => options.CacheEntryOptions = new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = expiry });
         Assert.Equal(20m, await RunAsync(app, Doubled, Key));
 
@@ -152,9 +152,11 @@ public sealed class RedisCacheTests(RedisCacheTests.Server redis, ITestOutputHel
     public async Task A_server_that_cannot_be_reached_does_not_fail_the_call()
     {
         var configuration = new ConfigurationOptions { EndPoints = { { "127.0.0.1", UnusedPort() } }, AbortOnConnectFail = false };
-        var app = App(configuration: configuration);
+        var app = App(options => options.CacheTimeout = TimeSpan.FromSeconds(1), configuration);
 
+        var watch = Stopwatch.StartNew();
         Assert.Equal(20m, await RunAsync(app, Doubled, Key).WaitAsync(Guard));
+        output.WriteLine($"A call while the server cannot be reached: {watch.Elapsed.TotalMilliseconds:F0} ms.");
 
         Assert.NotEmpty(app.CacheErrors);
         output.WriteLine($"Reported: {string.Join(", ", app.CacheErrors.Select(error => error.GetType().FullName))}.");
@@ -167,12 +169,13 @@ public sealed class RedisCacheTests(RedisCacheTests.Server redis, ITestOutputHel
         const int Calls = 300;
         const int Keys = 5;
 
-        // A generous timeout: under the load of hundreds of compilations, a slow answer is not what this test is about.
-        var first = App(options => options.CacheTimeout = Guard);
-        var second = App(options => options.CacheTimeout = Guard);
+        // No cache timeout: with hundreds of compilations queued on the thread pool, timeouts are not what this test is
+        // about. The guard around the whole workload keeps a regression from hanging the run.
+        var first = App(options => options.CacheTimeout = Timeout.InfiniteTimeSpan);
+        var second = App(options => options.CacheTimeout = Timeout.InfiniteTimeSpan);
         var reader = App();
 
-        Assert.Equal(Calls, await RunManyAsync(first, second, Calls, Keys));
+        Assert.Equal(Calls, await RunManyAsync(first, second, Calls, Keys).WaitAsync(TimeSpan.FromMinutes(2)));
 
         for (var key = 0; key < Keys; key++)
         {
@@ -218,7 +221,9 @@ public sealed class RedisCacheTests(RedisCacheTests.Server redis, ITestOutputHel
         }));
         caches.Add(cache);
         var errors = new ConcurrentQueue<Exception>();
-        var options = new ScriptEngineOptions { Cache = cache, OnCacheError = errors.Enqueue };
+        // A generous timeout by default: a fresh RedisCache connects inside its first call, and a slow connection is not
+        // what most tests are about. The tests about the timeout set their own.
+        var options = new ScriptEngineOptions { Cache = cache, OnCacheError = errors.Enqueue, CacheTimeout = Guard };
         configure?.Invoke(options);
         return new AppUnderTest(new ScriptEngine(options), cache, errors);
     }
