@@ -1,0 +1,87 @@
+<Project>
+
+  <!-- The script classes see what the scripts see: the base classes, the namespaces the engine imports by default,
+       and the ScriptBeamImport namespaces. -->
+  <ItemGroup>
+    <Using Include="ScriptBeam.Authoring" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(ScriptBeamDefaultImports)' != 'false'">
+    <Using Include="System" />
+    <Using Include="System.Collections.Generic" />
+    <Using Include="System.Linq" />
+    <Using Include="System.Threading.Tasks" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="@(ScriptBeamImport)" />
+  </ItemGroup>
+
+  <!--
+    After the build, the tool turns every .cs file of the folder of the script classes into a .csx script in the
+    output folder, and checks that each one compiles as the engine compiles it. Its problems are build errors that
+    point at the .cs files. Not run by the design-time builds of an IDE.
+  -->
+  <Target Name="GenerateScriptBeamScripts"
+          AfterTargets="Build"
+          Condition="'$(ScriptBeamGenerateScripts)' != 'false' and '$(DesignTimeBuild)' != 'true'">
+
+    <ItemGroup>
+      <_ScriptBeamTargetFramework Include="$(TargetFrameworks)" />
+    </ItemGroup>
+
+    <Error Condition="@(_ScriptBeamTargetFramework->Distinct()->Count()) &gt; 1"
+           Text="ScriptBeam.Authoring generates the scripts from one build of the project, but the project targets several frameworks ($(TargetFrameworks)). Give the project of the script classes a single TargetFramework, or set ScriptBeamGenerateScripts to false." />
+
+    <Error Condition="'$(ScriptBeamOutputFolder)' == ''"
+           Text="ScriptBeam.Authoring needs to know where to write the scripts: set the property ScriptBeamOutputFolder to the folder of the .csx scripts, or set ScriptBeamGenerateScripts to false." />
+
+    <PropertyGroup>
+      <_ScriptBeamDotnet>$(DOTNET_HOST_PATH)</_ScriptBeamDotnet>
+      <_ScriptBeamDotnet Condition="'$(_ScriptBeamDotnet)' == ''">dotnet</_ScriptBeamDotnet>
+      <_ScriptBeamTool>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../tools/net10.0/any/ScriptBeam.Authoring.Tool.dll'))</_ScriptBeamTool>
+      <_ScriptBeamScriptsFolder>$(ScriptBeamScriptsFolder)</_ScriptBeamScriptsFolder>
+      <_ScriptBeamOutputFolder>$(ScriptBeamOutputFolder)</_ScriptBeamOutputFolder>
+      <!-- Separators written either way work on every operating system. -->
+      <_ScriptBeamScriptsFolder Condition="!$([MSBuild]::IsOSPlatform('Windows'))">$(_ScriptBeamScriptsFolder.Replace('\', '/'))</_ScriptBeamScriptsFolder>
+      <_ScriptBeamOutputFolder Condition="!$([MSBuild]::IsOSPlatform('Windows'))">$(_ScriptBeamOutputFolder.Replace('\', '/'))</_ScriptBeamOutputFolder>
+      <!-- Full paths without a final separator, which would escape the closing quote on the command line. -->
+      <_ScriptBeamScriptsFolder>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(_ScriptBeamScriptsFolder)').TrimEnd('\').TrimEnd('/'))</_ScriptBeamScriptsFolder>
+      <_ScriptBeamOutputFolder>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(_ScriptBeamOutputFolder)').TrimEnd('\').TrimEnd('/'))</_ScriptBeamOutputFolder>
+    </PropertyGroup>
+
+    <Error Condition="!Exists('$(_ScriptBeamScriptsFolder)')"
+           Text="The folder of the script classes '$(_ScriptBeamScriptsFolder)' does not exist: create it, or set the property ScriptBeamScriptsFolder to the folder that holds the script classes." />
+
+    <PropertyGroup>
+      <_ScriptBeamCommand>"$(_ScriptBeamDotnet)" "$(_ScriptBeamTool)" --input "$(_ScriptBeamScriptsFolder)" --output "$(_ScriptBeamOutputFolder)" --assembly "$(TargetPath)"</_ScriptBeamCommand>
+      <_ScriptBeamCommand Condition="'$(ScriptBeamDefaultImports)' == 'false'">$(_ScriptBeamCommand) --no-default-imports</_ScriptBeamCommand>
+      <_ScriptBeamCommand Condition="'@(ScriptBeamImport)' != ''">$(_ScriptBeamCommand) @(ScriptBeamImport->'--import "%(Identity)"', ' ')</_ScriptBeamCommand>
+      <_ScriptBeamCommand Condition="'@(ScriptBeamReference)' != ''">$(_ScriptBeamCommand) @(ScriptBeamReference->'--reference "%(FullPath)"', ' ')</_ScriptBeamCommand>
+    </PropertyGroup>
+
+    <!-- Each problem is a line in the compiler's format, which Exec reports as a build error. -->
+    <Exec Command="$(_ScriptBeamCommand)"
+          WorkingDirectory="$(MSBuildProjectDirectory)"
+          IgnoreExitCode="true"
+          ConsoleToMSBuild="true"
+          StandardOutputImportance="normal"
+          StandardErrorImportance="normal">
+      <Output TaskParameter="ExitCode" PropertyName="_ScriptBeamExitCode" />
+      <Output TaskParameter="ConsoleOutput" ItemName="_ScriptBeamToolOutput" />
+    </Exec>
+
+    <!-- What went wrong, in one line. Exit code 2: the arguments were refused, and the first line the tool printed
+         says why; the usage follows it. Otherwise: the last line, which sums up the run. -->
+    <PropertyGroup Condition="'$(_ScriptBeamExitCode)' != '0'">
+      <_ScriptBeamReason>@(_ScriptBeamToolOutput, '%0A')</_ScriptBeamReason>
+      <_ScriptBeamReason Condition="'$(_ScriptBeamExitCode)' == '2' and $(_ScriptBeamReason.Contains('%0A'))">$(_ScriptBeamReason.Substring(0, $(_ScriptBeamReason.IndexOf('%0A'))))</_ScriptBeamReason>
+      <_ScriptBeamReason Condition="'$(_ScriptBeamExitCode)' != '2' and $(_ScriptBeamReason.Contains('%0A'))">$(_ScriptBeamReason.Substring($([MSBuild]::Add($(_ScriptBeamReason.LastIndexOf('%0A')), 1))))</_ScriptBeamReason>
+      <_ScriptBeamReason Condition="'$(_ScriptBeamReason)' == ''">the tool exited with code $(_ScriptBeamExitCode).</_ScriptBeamReason>
+    </PropertyGroup>
+
+    <Error Condition="'$(_ScriptBeamExitCode)' != '0'"
+           Text="ScriptBeam.Authoring could not generate the scripts: $(_ScriptBeamReason)" />
+  </Target>
+
+</Project>

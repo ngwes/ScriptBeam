@@ -8,6 +8,10 @@
     <!-- Scripts are checked against the framework the tool runs on. Run on .NET 10, the framework the engine targets;
          only when no .NET 10 runtime is installed, on the lowest newer major version that is. -->
     <RollForward>Major</RollForward>
+    <!-- The tool ships inside the ScriptBeam.Authoring package and runs through the dotnet host of the build, on any
+         operating system: no native launcher, and the compiler's messages in English only. -->
+    <UseAppHost>false</UseAppHost>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
 
   <ItemGroup>
@@ -18,5 +22,14 @@
   <ItemGroup>
     <InternalsVisibleTo Include="ScriptBeam.Authoring.Tool.Tests" />
   </ItemGroup>
+
+  <!-- The files the tool needs to run, as a framework-dependent publish would copy them, without symbols and
+       documentation. The ScriptBeam.Authoring package puts them under tools/. Each file has its path in the folder of
+       the tool in the RelativePath metadata. -->
+  <Target Name="GetToolPackageFiles" DependsOnTargets="ComputeResolvedFilesToPublishList" Returns="@(_ToolPackageFile)">
+    <ItemGroup>
+      <_ToolPackageFile Include="@(ResolvedFileToPublish)" Condition="'%(Extension)' != '.pdb' and '%(Extension)' != '.xml'" />
+    </ItemGroup>
+  </Target>
 
 </Project>

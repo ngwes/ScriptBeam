@@ -6,7 +6,24 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
     <IsRoslynComponent>true</IsRoslynComponent>
-    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <!-- This project is also the ScriptBeam.Authoring package: the generator, the tool that turns the script classes into
+       .csx files, and the MSBuild files that run the tool after every build of the project that references it. -->
+  <PropertyGroup>
+    <PackageId>ScriptBeam.Authoring</PackageId>
+    <Authors>ngwes</Authors>
+    <Description>Write ScriptBeam scripts as C# classes, with the help of the IDE: a source generator gives each script class the members of its context, and every build turns the classes into .csx scripts, each one checked to compile as the ScriptBeam engine compiles it.</Description>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <RepositoryUrl>https://github.com/ngwes/ScriptBeam</RepositoryUrl>
+    <PackageProjectUrl>https://ngwes.github.io/ScriptBeam/</PackageProjectUrl>
+    <PackageTags>scripting;roslyn;csharp;source-generator;msbuild</PackageTags>
+    <!-- Used only to build: the project that references the package gets nothing at run time. -->
+    <DevelopmentDependency>true</DevelopmentDependency>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);AddToolToPackage</TargetsForTfmSpecificContentInPackage>
   </PropertyGroup>
 
   <ItemGroup>
@@ -15,12 +32,38 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Built before the package is packed; nothing of it is referenced. -->
+    <ProjectReference Include="..\ScriptBeam.Authoring.Tool\ScriptBeam.Authoring.Tool.csproj"
+                      ReferenceOutputAssembly="false"
+                      SkipGetTargetFrameworkProperties="true"
+                      PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
     <AdditionalFiles Include="AnalyzerReleases.Shipped.md" />
     <AdditionalFiles Include="AnalyzerReleases.Unshipped.md" />
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="$(OutputPath)$(AssemblyName).dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+    <None Update="build/ScriptBeam.Authoring.props" Pack="true" PackagePath="build/ScriptBeam.Authoring.props" />
+    <None Update="build/ScriptBeam.Authoring.targets" Pack="true" PackagePath="build/ScriptBeam.Authoring.targets" />
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="..\..\NOTICE" Pack="true" PackagePath="\" Visible="false" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="ScriptBeam.Authoring.Tests" />
   </ItemGroup>
+
+  <!-- The tool, with everything it needs to run, under tools/net10.0/any. -->
+  <Target Name="AddToolToPackage">
+    <MSBuild Projects="..\ScriptBeam.Authoring.Tool\ScriptBeam.Authoring.Tool.csproj" Targets="GetToolPackageFiles" RemoveProperties="TargetFramework">
+      <Output TaskParameter="TargetOutputs" ItemName="_ToolPackageFile" />
+    </MSBuild>
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="@(_ToolPackageFile)" PackagePath="tools/net10.0/any/$([System.String]::Copy('%(_ToolPackageFile.RelativePath)').Replace('\', '/'))" />
+    </ItemGroup>
+  </Target>
 
 </Project>
