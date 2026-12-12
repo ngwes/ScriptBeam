@@ -35,6 +35,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="ScriptBeam.Tests" />
+    <InternalsVisibleTo Include="ScriptBeam.Authoring.Tool" />
   </ItemGroup>
 
 </Project>
