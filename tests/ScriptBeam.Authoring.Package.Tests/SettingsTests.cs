@@ -248,6 +248,20 @@ public class SettingsTests
         Assert.Equal("true", Property(solution, "ScriptBeamDefaultImports"));
     }
 
+    [Fact]
+    public void A_project_with_every_analysis_rule_as_an_error_builds()
+    {
+        // A script class is never instantiated and is not sealed, by design.
+        using var solution = new TestSolution();
+        solution.WriteScriptsProject(properties: Output + "<TreatWarningsAsErrors>true</TreatWarningsAsErrors><AnalysisLevel>latest-all</AnalysisLevel>");
+        solution.WriteScript("Discount.cs", ShopSources.Discount);
+
+        var build = solution.Build();
+
+        build.AssertExitCode(0);
+        Assert.Equal(["Discount.csx"], TestSolution.Files(solution.OutputFolder));
+    }
+
     // The value of a property of the project of the scripts, once restored.
     private static string Property(TestSolution solution, string name)
     {

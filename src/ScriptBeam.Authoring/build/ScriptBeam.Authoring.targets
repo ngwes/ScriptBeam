@@ -13,6 +13,12 @@
     <Using Include="System.Threading.Tasks" />
   </ItemGroup>
 
+  <!-- A script class is never instantiated, and is not sealed because it is partial and the generator completes it:
+       both by design. The rules that report it are off in the project of the script classes. -->
+  <PropertyGroup>
+    <NoWarn>$(NoWarn);CA1812;CA1852</NoWarn>
+  </PropertyGroup>
+
   <ItemGroup>
     <Using Include="@(ScriptBeamImport)" />
   </ItemGroup>
