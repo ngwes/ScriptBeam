@@ -262,6 +262,37 @@ public class SettingsTests
         Assert.Equal(["Discount.csx"], TestSolution.Files(solution.OutputFolder));
     }
 
+    [Fact]
+    public void A_project_in_another_language_than_csharp_is_refused()
+    {
+        using var solution = new TestSolution();
+        File.Delete(solution.ScriptsProject);
+        var project = solution.Write("Shop.Scripts/Shop.Scripts.vbproj", $"""
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+                <ScriptBeamOutputFolder>{TestSolution.DefaultOutputSetting}</ScriptBeamOutputFolder>
+              </PropertyGroup>
+              <ItemGroup>
+                <PackageReference Include="{PackageFeed.AuthoringId}" Version="{PackageFeed.Instance.Version}" PrivateAssets="all" />
+              </ItemGroup>
+            </Project>
+            """);
+        solution.Write("Shop.Scripts/Rules.vb", """
+            Public Module Rules
+            End Module
+            """);
+
+        var build = DotNet.Run(solution.Root, "build", project, "--disable-build-servers", "-nologo", "-tl:off", "-v:normal");
+
+        build.AssertFailed();
+        build.AssertLine(line => line.Contains("error", StringComparison.Ordinal)
+            && line.Contains("C# projects only", StringComparison.Ordinal)
+            && line.Contains("VB", StringComparison.Ordinal));
+        Assert.DoesNotContain("ScriptBeam.Authoring.Tool.dll", build.Output);
+        Assert.False(Directory.Exists(solution.OutputFolder));
+    }
+
     // The value of a property of the project of the scripts, once restored.
     private static string Property(TestSolution solution, string name)
     {

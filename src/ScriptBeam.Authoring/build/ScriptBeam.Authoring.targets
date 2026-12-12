@@ -32,6 +32,9 @@
           AfterTargets="Build"
           Condition="'$(ScriptBeamGenerateScripts)' != 'false' and '$(DesignTimeBuild)' != 'true'">
 
+    <Error Condition="'$(Language)' != 'C#'"
+           Text="ScriptBeam.Authoring works with C# projects only, and '$(MSBuildProjectFile)' is a $(Language) project. Remove the reference to the package, or set ScriptBeamGenerateScripts to false." />
+
     <ItemGroup>
       <_ScriptBeamTargetFramework Include="$(TargetFrameworks)" />
     </ItemGroup>
