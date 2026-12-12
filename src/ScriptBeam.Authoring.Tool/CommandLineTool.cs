@@ -111,6 +111,20 @@ internal static class CommandLineTool
             return null;
         }
 
+        // The engine refuses these types before it compiles anything.
+        var hidden = new[] { ("context", types.Context), ("result", types.Result) }.Where(type => !type.Item2.IsVisible).ToList();
+        foreach (var (role, type) in hidden)
+        {
+            Report(output, path, script.ClassLine, script.ClassColumn, "SBT008",
+                $"The {role} type '{type}' is not visible outside its assembly, so the engine cannot run the script: " +
+                "make it and the types it is built from public");
+        }
+
+        if (hidden.Count > 0)
+        {
+            return null;
+        }
+
         var errors = checker.Check(script.Text, types.Context, types.Result);
         foreach (var error in errors)
         {

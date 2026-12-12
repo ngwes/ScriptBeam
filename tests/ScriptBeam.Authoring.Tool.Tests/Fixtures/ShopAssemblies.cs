@@ -18,6 +18,8 @@ public static class ShopAssemblies
         using System.Collections.Generic;
         using System.Threading.Tasks;
 
+        [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Shop.Scripts")]
+
         namespace Shop;
 
         public class Order

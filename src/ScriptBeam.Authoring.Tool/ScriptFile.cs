@@ -7,7 +7,7 @@ using Microsoft.CodeAnalysis.Text;
 namespace ScriptBeam.Authoring.Tool;
 
 /// <summary>A problem found in a script source file, at a 1-based position in that file.</summary>
-/// <param name="Code">The code of the problem: a compiler id, or <c>SBT001</c> to <c>SBT007</c>.</param>
+/// <param name="Code">The code of the problem: a compiler id, or one of the tool's codes, such as <c>SBT001</c>.</param>
 /// <param name="Message">What is wrong.</param>
 /// <param name="Line">The line in the source file, starting at 1.</param>
 /// <param name="Column">The column in its line, starting at 1.</param>

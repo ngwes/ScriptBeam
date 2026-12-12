@@ -222,6 +222,47 @@ public class CompileCheckTests
     }
 
     [Fact]
+    public void SBT008_a_context_type_not_visible_outside_its_assembly()
+    {
+        using var workspace = new Workspace().Build(new ScriptClass("Discount", Context: "Shop.HiddenContext"));
+        var path = workspace.Write("discount.cs", """
+            partial class Discount : Script<Shop.HiddenContext, decimal>
+            {
+                protected override decimal Run() => 1m;
+            }
+            """);
+
+        var result = workspace.Run();
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(
+            [
+                $"{path}(1,15): error SBT008: The context type 'Shop.HiddenContext' is not visible outside its assembly, so the engine cannot run the script: make it and the types it is built from public",
+                $"1 script(s): 1 failed. Nothing was written to '{workspace.Output}'.",
+            ],
+            result.Lines);
+    }
+
+    [Fact]
+    public void SBT008_a_result_type_not_visible_outside_its_assembly()
+    {
+        using var workspace = new Workspace().Build(new ScriptClass("Decision", Result: "System.Collections.Generic.List<Shop.HiddenContext>"));
+        var path = workspace.Write("decision.cs", """
+            partial class Decision : Script<Shop.DiscountContext, List<Shop.HiddenContext>>
+            {
+                protected override List<Shop.HiddenContext> Run() => new();
+            }
+            """);
+
+        var result = workspace.Run();
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(
+            $"{path}(1,15): error SBT008: The result type 'System.Collections.Generic.List`1[Shop.HiddenContext]' is not visible outside its assembly, so the engine cannot run the script: make it and the types it is built from public",
+            result.Lines[0]);
+    }
+
+    [Fact]
     public void Every_compile_error_of_a_script_is_reported()
     {
         using var workspace = new Workspace().Build(new ScriptClass("Discount"));
