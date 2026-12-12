@@ -66,7 +66,7 @@ internal static class ContextMembers
     /// interface) that can be used by name, each with its stub. A member hidden by a member of a more derived type,
     /// or overridden by one, is left out.
     /// </summary>
-    public static IEnumerable<ContextMember> Of(ITypeSymbol contextType, CancellationToken cancellation)
+    public static IEnumerable<ContextMember> Of(ITypeSymbol contextType, LanguageVersion languageVersion, CancellationToken cancellation)
     {
         var nonMethodNames = new HashSet<string>(StringComparer.Ordinal);
         var methodNames = new HashSet<string>(StringComparer.Ordinal);
@@ -97,7 +97,7 @@ internal static class ContextMembers
                     continue;
                 }
 
-                if (Create(symbol) is { } member)
+                if (Create(symbol, languageVersion) is { } member)
                 {
                     yield return member;
                 }
@@ -176,7 +176,7 @@ internal static class ContextMembers
         return method.ContainingType.SpecialType == SpecialType.System_Object;
     }
 
-    private static ContextMember? Create(ISymbol member)
+    private static ContextMember? Create(ISymbol member, LanguageVersion languageVersion)
     {
         var types = SignatureTypes(member).ToArray();
         var obsolete = IsObsolete(Original(member));
@@ -185,7 +185,7 @@ internal static class ContextMembers
             return null;
         }
 
-        var writer = new StubWriter(oblivious: types.Any(IsOblivious));
+        var writer = new StubWriter(oblivious: types.Any(IsOblivious), languageVersion);
         return member switch
         {
             IPropertySymbol property => writer.Property(property),
@@ -319,12 +319,19 @@ internal static class ContextMembers
     /// <summary>Writes the stub of one member.</summary>
     private sealed class StubWriter
     {
+        // The language versions that brought params collections and scoped parameters; LanguageVersion of the compiler
+        // API this generator is built against has no names for them all.
+        private const int ParamsCollections = 1300;
+        private const int ScopedParameters = 1100;
+
         private readonly bool oblivious;
+        private readonly int languageVersion;
         private readonly SymbolDisplayFormat format;
 
-        public StubWriter(bool oblivious)
+        public StubWriter(bool oblivious, LanguageVersion languageVersion)
         {
             this.oblivious = oblivious;
+            this.languageVersion = (int)languageVersion;
             format = oblivious ? ObliviousFormat : AnnotatedFormat;
         }
 
@@ -464,12 +471,13 @@ internal static class ContextMembers
                 text.Append(attribute).Append(' ');
             }
 
-            // An out parameter and a params parameter are scoped without saying so.
-            if (parameter.IsParams)
+            // Before C# 13 only an array can be params, so another params collection is written as a plain parameter,
+            // and before C# 11 there is no scoped. An out parameter and a params parameter are scoped without saying so.
+            if (parameter.IsParams && (parameter.Type is IArrayTypeSymbol || languageVersion >= ParamsCollections))
             {
                 text.Append("params ");
             }
-            else if (parameter.ScopedKind != ScopedKind.None && parameter.RefKind != RefKind.Out)
+            else if (parameter.ScopedKind != ScopedKind.None && parameter.RefKind != RefKind.Out && languageVersion >= ScopedParameters)
             {
                 text.Append("scoped ");
             }

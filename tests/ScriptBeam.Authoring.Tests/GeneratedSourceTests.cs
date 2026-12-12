@@ -198,6 +198,48 @@ public class GeneratedSourceTests
         run.AssertCompilesCleanly();
     }
 
+    [Theory]
+    [InlineData(LanguageVersion.CSharp10)]
+    [InlineData(LanguageVersion.CSharp12)]
+    public void A_params_collection_is_written_without_params_before_CSharp_13(LanguageVersion version)
+    {
+        var run = GeneratorRun.For(
+            [Shop.EngineImports, """
+            partial class Builder : Script<System.Text.StringBuilder, int>
+            {
+                protected override int Run() => Append("a").Length;
+            }
+            """, """
+            partial class Text : Script<string, int>
+            {
+                protected override int Run() => Length;
+            }
+            """],
+            [],
+            GeneratorRun.ParseOptions.WithLanguageVersion(version));
+
+        run.AssertCompilesCleanly();
+        Assert.DoesNotContain("params global::System.ReadOnlySpan", run.Source("Text.Context.g.cs"));
+        Assert.Contains("params object?[]", run.Source("Text.Context.g.cs"));
+    }
+
+    [Fact]
+    public void A_params_collection_is_written_with_params_from_CSharp_13()
+    {
+        var run = GeneratorRun.For(
+            [Shop.EngineImports, """
+            partial class Text : Script<string, int>
+            {
+                protected override int Run() => Length;
+            }
+            """],
+            [],
+            GeneratorRun.ParseOptions.WithLanguageVersion(LanguageVersion.Preview));
+
+        run.AssertCompilesCleanly();
+        Assert.Contains("params global::System.ReadOnlySpan", run.Source("Text.Context.g.cs"));
+    }
+
     [Fact]
     public void The_generated_files_compile_with_every_warning_an_error_and_documentation_checked()
     {

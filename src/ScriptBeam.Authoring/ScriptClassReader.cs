@@ -69,7 +69,9 @@ internal static class ScriptClassReader
         var problems = ImmutableArray.CreateBuilder<DiagnosticInfo>();
         var reported = new HashSet<string>(StringComparer.Ordinal);
         var members = new List<ContextMember>();
-        foreach (var member in ContextMembers.Of(contextType, cancellation))
+        // The members are written for the language version of the project, read from the options of its syntax trees.
+        var languageVersion = ((CSharpParseOptions)declaration.SyntaxTree.Options).LanguageVersion;
+        foreach (var member in ContextMembers.Of(contextType, languageVersion, cancellation))
         {
             if (IsNameTaken(member, type, ownMembers))
             {
