@@ -57,6 +57,13 @@ public class FixturesTests
     }
 
     [Fact]
+    public void A_block_in_another_language_is_read_only_when_it_is_marked()
+    {
+        var blocks = DocExamples.BlocksInText("x\n<!-- example: package/project -->\n```xml\n<Project />\n```\ntext\n```xml\n<Other />\n```\n<!-- example: none -->\n```shell\ndotnet build\n```\n");
+        Assert.Equal([new DocBlock("example", "package/project", "<Project />"), new DocBlock("none", "none", "dotnet build")], blocks);
+    }
+
+    [Fact]
     public void A_csharp_block_without_a_marker_is_rejected() =>
         Assert.Throws<InvalidDataException>(() => DocExamples.BlocksInText("text\n```csharp\nvar a = 1;\n```\n"));
 

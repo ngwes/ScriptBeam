@@ -14,14 +14,22 @@ public class ReadmeExamplesTests
 {
     private const string Readme = "README.md";
 
+    // The start of the names of the README blocks that the tests of the package prove.
+    private const string PackageBlocks = "package/";
+
     private static readonly TimeSpan SignalTimeout = TimeSpan.FromSeconds(30);
 
     [Fact]
     public void Every_marked_block_has_a_test_and_every_test_a_block()
     {
-        var marked = DocExamples.BlocksIn(Readme).Where(b => b.Kind != "none").Select(b => b.Name).ToList();
+        var all = DocExamples.BlocksIn(Readme).Where(b => b.Kind != "none").Select(b => b.Name).ToList();
+        Assert.Equal(all.Count, all.Distinct().Count());
+
+        // The blocks named package/... need the packed package; the package tests prove them and check that each one
+        // has a test there.
+        var marked = all.Where(name => !name.StartsWith(PackageBlocks, StringComparison.Ordinal)).ToList();
         Assert.NotEmpty(marked);
-        Assert.Equal(marked.Count, marked.Distinct().Count());
+
         // The blocks on scripts written as C# classes are proved by ReadmeScriptClassTests.
         var tested = DocExamples.TestedIn(typeof(ReadmeExamplesTests)).Concat(DocExamples.TestedIn(typeof(ReadmeScriptClassTests)));
         Assert.Equal(marked.Order(), tested.Order());

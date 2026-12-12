@@ -26,4 +26,10 @@
     <ProjectReference Include="..\..\src\ScriptBeam.Authoring.Tool\ScriptBeam.Authoring.Tool.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The reader of the marked code blocks of the README, the same as in the tests of the engine. -->
+    <Compile Include="..\ScriptBeam.Tests\Fixtures\DocExamples.cs" Link="Fixtures\Docs\DocExamples.cs" />
+    <Compile Include="..\ScriptBeam.Tests\Fixtures\Repo.cs" Link="Fixtures\Docs\Repo.cs" />
+  </ItemGroup>
+
 </Project>

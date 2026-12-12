@@ -19,9 +19,10 @@ internal static class DocExamples
 
     private static readonly Regex Marker = new(@"^<!--\s*(?<kind>example|script)\s*:\s*(?<name>[A-Za-z0-9/-]+)\s*-->$");
 
-    // One DocBlock per ```csharp fence. The nearest non-blank line before the fence must be
-    // <!-- example: NAME -->, <!-- script: NAME --> or <!-- example: none --> (white space optional);
-    // NAME is letters, digits, '-' and '/'. A csharp fence without such a line throws InvalidDataException.
+    // One DocBlock per ```csharp fence, and per fence of another language that is marked. The nearest non-blank line
+    // before the fence must be <!-- example: NAME -->, <!-- script: NAME --> or <!-- example: none --> (white space
+    // optional); NAME is letters, digits, '-' and '/'. A csharp fence without such a line throws InvalidDataException;
+    // a fence of another language without one is not a block.
     public static IReadOnlyList<DocBlock> BlocksInText(string markdown)
     {
         var lines = markdown.Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
@@ -47,7 +48,7 @@ internal static class DocExamples
             }
 
             var language = opening[Fence.Length..].Trim().Split(' ', 2)[0];
-            if (language == "csharp")
+            if (language == "csharp" || HasMarkerBefore(lines, i))
             {
                 var (kind, name) = MarkerBefore(lines, i);
                 blocks.Add(new DocBlock(kind, name, string.Join("\n", lines[(i + 1)..close])));
@@ -83,7 +84,9 @@ internal static class DocExamples
             .Select(attribute => attribute.Name)
             .ToList();
 
-    private static (string Kind, string Name) MarkerBefore(string[] lines, int fence)
+    private static bool HasMarkerBefore(string[] lines, int fence) => LineBefore(lines, fence).Success;
+
+    private static Match LineBefore(string[] lines, int fence)
     {
         var previous = fence - 1;
         while (previous >= 0 && string.IsNullOrWhiteSpace(lines[previous]))
@@ -91,7 +94,12 @@ internal static class DocExamples
             previous--;
         }
 
-        var match = previous >= 0 ? Marker.Match(lines[previous].Trim()) : Match.Empty;
+        return previous >= 0 ? Marker.Match(lines[previous].Trim()) : Match.Empty;
+    }
+
+    private static (string Kind, string Name) MarkerBefore(string[] lines, int fence)
+    {
+        var match = LineBefore(lines, fence);
         if (!match.Success)
         {
             throw new InvalidDataException(
