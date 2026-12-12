@@ -126,7 +126,9 @@ public partial class PackageContentTests
     {
         // The packages are packed in Release, where paths under the repository are mapped.
         var feed = PackageFeed.Instance;
-        var root = Encoding.UTF8.GetBytes(Path.TrimEndingDirectorySeparator(Repo.Root));
+        // A path is written in UTF-8 in some places of an assembly, and in UTF-16 in others.
+        var root = Path.TrimEndingDirectorySeparator(Repo.Root);
+        var forms = new[] { Encoding.UTF8.GetBytes(root), Encoding.Unicode.GetBytes(root) };
         var assemblies = new[]
         {
             (feed.AuthoringPackage, "analyzers/dotnet/cs/ScriptBeam.Authoring.dll"),
@@ -137,7 +139,11 @@ public partial class PackageContentTests
 
         foreach (var (package, entry) in assemblies)
         {
-            Assert.True(PackageFeed.ReadEntry(package, entry).AsSpan().IndexOf(root) < 0, $"{entry} contains '{Repo.Root}'.");
+            var bytes = PackageFeed.ReadEntry(package, entry);
+            foreach (var form in forms)
+            {
+                Assert.True(bytes.AsSpan().IndexOf(form) < 0, $"{entry} contains {Repo.Root}.");
+            }
         }
     }
 
