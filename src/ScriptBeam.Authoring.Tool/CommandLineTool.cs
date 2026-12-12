@@ -25,10 +25,10 @@ internal static class CommandLineTool
     /// 0 when every script was generated and checked, or the usage was asked for; 1 when a script has a problem or
     /// the work failed; 2 for a problem with the arguments.
     /// </returns>
-    public static int Run(string[] args, TextWriter output, TextWriter error) => Run(args, output, error, beforeTemporaryWrite: null);
+    public static int Run(string[] args, TextWriter output, TextWriter error) => Run(args, output, error, hook: null);
 
-    /// <summary>Runs the tool, calling a hook before each temporary file of the output folder is written.</summary>
-    internal static int Run(string[] args, TextWriter output, TextWriter error, Action<string>? beforeTemporaryWrite)
+    /// <summary>Runs the tool, calling a hook before each step that changes the output folder.</summary>
+    internal static int Run(string[] args, TextWriter output, TextWriter error, Action<OutputStep, string>? hook)
     {
         try
         {
@@ -50,7 +50,7 @@ internal static class CommandLineTool
                 return loadProblem is null ? 1 : UsageError(error, loadProblem);
             }
 
-            return new OutputFolder(options.Output, beforeTemporaryWrite).Update(scripts, output);
+            return new OutputFolder(options.Output, hook).Update(scripts, output);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SecurityException)
         {

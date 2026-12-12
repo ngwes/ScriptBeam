@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace ScriptBeam.Authoring.Tool;
 
@@ -8,48 +9,77 @@ namespace ScriptBeam.Authoring.Tool;
 /// <param name="Text">The text of the script.</param>
 internal sealed record GeneratedScript(string Source, string Target, string Text);
 
+/// <summary>A step of the update of the output folder that changes the disk.</summary>
+internal enum OutputStep
+{
+    /// <summary>A script is written to a temporary file beside its target.</summary>
+    WriteTemporary,
+
+    /// <summary>A script is put in place of its target.</summary>
+    Replace,
+
+    /// <summary>A <c>.csx</c> file that no script generates is set aside, to be deleted at the end.</summary>
+    Remove,
+}
+
 /// <summary>
-/// Makes the <c>.csx</c> files of the output folder exactly the scripts of a run, as safely as the file system
-/// allows.
+/// Makes the <c>.csx</c> files of the output folder exactly the scripts of a run, all or nothing.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Everything that can be checked is checked before the disk is touched. Then every script that changes is written
-/// to a temporary file beside its target; only when all are written are they moved over their targets; the
-/// <c>.csx</c> files that no script generates are deleted last, with the folders this leaves empty. A failure before
-/// the moves removes the temporary files and the folders created for them, and leaves the output folder as it was.
+/// Everything that can be checked is checked before the disk is touched: among others, that every file to replace or
+/// to remove can be opened for writing, which finds files that are read-only, locked or denied. Then every script
+/// that changes is written to a temporary file beside its target. Then each target is replaced: the file there now
+/// is renamed to a backup beside it, and the temporary file takes its place; the <c>.csx</c> files that no script
+/// generates are renamed to backups the same way. When any of these steps fails, the backups are put back and the
+/// new files removed, so that the output folder is as it was. Only when every step has succeeded are the backups
+/// deleted, with the folders the removals leave empty.
 /// </para>
 /// <para>
-/// Links (symbolic links, junctions and other reparse points) are never followed, written through or removed.
-/// Files that are not <c>.csx</c> are never touched.
+/// Temporary files and backups are named <c>name.csx.&lt;32 hexadecimal digits&gt;.tmp</c> and <c>.bak</c>. Those left
+/// by a run that was stopped are removed by the next run that gets to write. Links (symbolic links, junctions and
+/// other reparse points) are never followed, written through or removed. Files that are not <c>.csx</c> files, or
+/// such leftovers, are never touched.
 /// </para>
 /// </remarks>
-internal sealed class OutputFolder
+internal sealed partial class OutputFolder
 {
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
 
     private readonly string root;
-    private readonly Action<string>? beforeTemporaryWrite;
+    private readonly Action<OutputStep, string>? hook;
+    private readonly StringComparer names;
 
     /// <param name="root">The full path of the output folder, which may not exist yet.</param>
-    /// <param name="beforeTemporaryWrite">Called with the path of each temporary file before it is written.</param>
-    public OutputFolder(string root, Action<string>? beforeTemporaryWrite = null)
+    /// <param name="hook">Called with each step and its path before the step changes the disk.</param>
+    /// <param name="names">
+    /// Compares the paths of the scripts with those of the files there now; by default with the case sensitivity
+    /// the file system usually has on the platform.
+    /// </param>
+    public OutputFolder(string root, Action<OutputStep, string>? hook = null, StringComparer? names = null)
     {
         this.root = root;
-        this.beforeTemporaryWrite = beforeTemporaryWrite;
+        this.hook = hook;
+        this.names = names ?? Paths.Comparer;
     }
 
     /// <summary>Writes the scripts and removes the other <c>.csx</c> files. Returns the exit code of the run.</summary>
     public int Update(IReadOnlyList<GeneratedScript> scripts, TextWriter output)
     {
         var plans = scripts.Select(PlanFor).ToList();
-        var current = plans.Select(plan => plan.Path).ToHashSet(Paths.Comparer);
-        var stale = Directory.Exists(root)
-            ? CsxFiles(new DirectoryInfo(root)).Where(file => !current.Contains(file.FullName)).OrderBy(file => Relative(file.FullName), StringComparer.Ordinal).ToList()
-            : [];
+        var targets = plans.Select(plan => plan.Path).ToHashSet(names);
+
+        // A file there now that a script replaces is not stale, whatever the case of its name.
+        var replaced = plans.Where(plan => plan.Existing is not null).Select(plan => plan.Existing!).ToHashSet(StringComparer.Ordinal);
+        var files = Directory.Exists(root) ? Files(new DirectoryInfo(root)).ToList() : [];
+        var stale = files
+            .Where(file => Paths.Comparer.Equals(file.Extension, ".csx") && !targets.Contains(file.FullName) && !replaced.Contains(file.FullName))
+            .OrderBy(file => Relative(file.FullName), StringComparer.Ordinal)
+            .ToList();
+        var leftovers = files.Where(file => IsLeftover(file.Name)).OrderBy(file => Relative(file.FullName), StringComparer.Ordinal).ToList();
 
         var problems = plans.Where(plan => plan.Changed).SelectMany(Problems)
-            .Concat(stale.Where(file => file.IsReadOnly).Select(file => (file.FullName, "This file is read-only, so it cannot be removed")))
+            .Concat(stale.SelectMany(file => RemovalProblems(file)))
             .ToList();
         if (problems.Count > 0)
         {
@@ -61,72 +91,45 @@ internal sealed class OutputFolder
             return NothingWritten(scripts.Count, output);
         }
 
-        var created = new List<string>();
-        var staged = new List<(ScriptPlan Plan, string Temporary)>();
-        try
+        foreach (var leftover in leftovers)
         {
-            CreateFolders(root, created);
-            foreach (var plan in plans.Where(plan => plan.Changed))
+            if (TryDelete(leftover.FullName, out var problem))
             {
-                CreateFolders(Path.GetDirectoryName(plan.Path)!, created);
-                var path = $"{plan.Path}.{Guid.NewGuid():N}.tmp";
-                beforeTemporaryWrite?.Invoke(path);
-                staged.Add((plan, path));
-                File.WriteAllBytes(path, plan.Bytes);
+                output.WriteLine($"{Relative(leftover.FullName)} (removed: left over from a run that was stopped)");
+            }
+            else
+            {
+                output.WriteLine($"{leftover.FullName}: warning: This file is left over from a run that was stopped, and it could not be removed: {problem}");
             }
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+
+        var changes = new Changes(this, output);
+        return changes.Stage(plans.Where(plan => plan.Changed))
+            && changes.Replace()
+            && changes.Remove(stale)
+            ? Finish(plans, changes, output)
+            : changes.Undo(scripts.Count);
+    }
+
+    private int Finish(List<ScriptPlan> plans, Changes changes, TextWriter output)
+    {
+        foreach (var backup in changes.Backups)
         {
-            foreach (var (_, path) in staged)
+            if (!TryDelete(backup, out var problem))
             {
-                TryDelete(path);
+                output.WriteLine($"{backup}: warning: This copy of the previous version could not be deleted; the next run removes it: {problem}");
             }
-
-            for (var index = created.Count - 1; index >= 0; index--)
-            {
-                TryDeleteEmptyFolder(created[index]);
-            }
-
-            output.WriteLine($"{root}: error: The output folder could not be updated: {exception.Message}");
-            return NothingWritten(scripts.Count, output);
         }
 
-        var moved = 0;
-        try
+        // The folders of the stale files, removed by this run or already gone, go when they are left empty.
+        foreach (var folder in changes.StaleFolders)
         {
-            foreach (var (plan, path) in staged)
-            {
-                if (plan.Existing is { } existing && !string.Equals(existing, plan.Path, StringComparison.Ordinal))
-                {
-                    // The name differs only in case: the file goes, so that the script takes the new name.
-                    File.Delete(existing);
-                }
-
-                File.Move(path, plan.Path, overwrite: true);
-                moved++;
-            }
-
-            foreach (var file in stale)
-            {
-                file.Delete();
-                RemoveEmptyFolders(file.Directory!);
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            foreach (var (_, path) in staged.Skip(moved))
-            {
-                TryDelete(path);
-            }
-
-            output.WriteLine($"{root}: error: The output folder could not be updated: {exception.Message}");
-            output.WriteLine($"The output folder '{root}' was only partly updated: fix the problem, then run the tool again.");
-            return 1;
+            RemoveEmptyFolders(folder, output);
         }
 
-        foreach (var file in stale)
+        foreach (var file in changes.Removed)
         {
-            output.WriteLine($"{Relative(file.FullName)} (removed: no .cs file generates it)");
+            output.WriteLine($"{Relative(file)} (removed: no .cs file generates it)");
         }
 
         foreach (var plan in plans)
@@ -134,7 +137,8 @@ internal sealed class OutputFolder
             output.WriteLine($"{plan.Script.Source} -> {plan.Script.Target} ({(plan.Changed ? "written" : "unchanged")})");
         }
 
-        output.WriteLine($"{scripts.Count} script(s) generated and checked" + (stale.Count > 0 ? $", {stale.Count} removed." : "."));
+        var removed = changes.Removed.Count;
+        output.WriteLine($"{plans.Count} script(s) generated and checked" + (removed > 0 ? $", {removed} removed." : "."));
         return 0;
     }
 
@@ -156,7 +160,7 @@ internal sealed class OutputFolder
         return new ScriptPlan(script, path, bytes, existing, changed);
     }
 
-    /// <summary>Why a script cannot be written to its target, found without touching the disk.</summary>
+    /// <summary>Why a script cannot be written to its target, found without changing the disk.</summary>
     private IEnumerable<(string Path, string Message)> Problems(ScriptPlan plan)
     {
         // The folders between the output folder and the target, from the outside in.
@@ -202,11 +206,49 @@ internal sealed class OutputFolder
             {
                 yield return (existing, "This file is read-only, so the script cannot be written");
             }
+            else if (OpenProblem(existing) is { } problem)
+            {
+                yield return (existing, $"This file cannot be replaced: {problem}");
+            }
         }
     }
 
-    /// <summary>The <c>.csx</c> files under a folder, without going into links.</summary>
-    private static IEnumerable<FileInfo> CsxFiles(DirectoryInfo folder)
+    /// <summary>Why a stale file cannot be removed, found without changing the disk.</summary>
+    private static IEnumerable<(string Path, string Message)> RemovalProblems(FileInfo file)
+    {
+        if (file.IsReadOnly)
+        {
+            yield return (file.FullName, "This file is read-only, so it cannot be removed");
+        }
+        else if (OpenProblem(file.FullName) is { } problem)
+        {
+            yield return (file.FullName, $"This file cannot be removed: {problem}");
+        }
+    }
+
+    /// <summary>
+    /// Why a file cannot be opened for writing with no one else using it, or null when it can or is gone. This finds
+    /// files that another program holds open or that the access rules do not let the tool change.
+    /// </summary>
+    private static string? OpenProblem(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            return null;
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return exception.Message;
+        }
+    }
+
+    /// <summary>The files under a folder, without going into links and without the links.</summary>
+    private static IEnumerable<FileInfo> Files(DirectoryInfo folder)
     {
         foreach (var entry in folder.EnumerateFileSystemInfos())
         {
@@ -217,19 +259,28 @@ internal sealed class OutputFolder
 
             if (entry is DirectoryInfo subfolder)
             {
-                foreach (var file in CsxFiles(subfolder))
+                foreach (var file in Files(subfolder))
                 {
                     yield return file;
                 }
             }
-            else if (entry is FileInfo file && Paths.Comparer.Equals(file.Extension, ".csx"))
+            else if (entry is FileInfo file)
             {
                 yield return file;
             }
         }
     }
 
-    /// <summary>The path of the file at a path, with the case of its name on disk; null when there is no file.</summary>
+    /// <summary>Whether a file name is that of a temporary file or a backup of the tool.</summary>
+    private static bool IsLeftover(string name) => Leftover().IsMatch(name);
+
+    [GeneratedRegex(@"\.csx\.[0-9a-f]{32}\.(tmp|bak)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Leftover();
+
+    /// <summary>
+    /// The path of the file at a path, with the case of its name on disk; null when there is no file. When the file
+    /// system finds a file whose name differs only in case, that file is the one there.
+    /// </summary>
     private static string? ExistingFile(string path)
     {
         if (!File.Exists(path))
@@ -240,66 +291,81 @@ internal sealed class OutputFolder
         var name = Path.GetFileName(path);
         var files = new DirectoryInfo(Path.GetDirectoryName(path)!).EnumerateFiles().ToList();
         var match = files.FirstOrDefault(file => string.Equals(file.Name, name, StringComparison.Ordinal))
-            ?? files.FirstOrDefault(file => Paths.Comparer.Equals(file.Name, name));
+            ?? files.FirstOrDefault(file => string.Equals(file.Name, name, StringComparison.OrdinalIgnoreCase));
         return match?.FullName ?? path;
     }
 
-    // Creates a folder and the missing folders above it, and notes each one created, from the outside in.
-    private static void CreateFolders(string folder, List<string> created)
+    /// <summary>Whether the folder of a file lists an entry with exactly its name.</summary>
+    private static bool IsListed(string path)
     {
-        if (Directory.Exists(folder))
+        var name = Path.GetFileName(path);
+        try
         {
-            return;
+            return Directory.EnumerateFileSystemEntries(Path.GetDirectoryName(path)!)
+                .Any(entry => string.Equals(Path.GetFileName(entry), name, StringComparison.Ordinal));
         }
-
-        if (Path.GetDirectoryName(folder) is { } parent)
+        catch (DirectoryNotFoundException)
         {
-            CreateFolders(parent, created);
+            return false;
         }
-
-        Directory.CreateDirectory(folder);
-        created.Add(folder);
     }
 
-    // Folders left empty by a removal go too, up to but not including the output folder. Links are never removed.
-    private void RemoveEmptyFolders(DirectoryInfo folder)
+    // Folders left empty by a removal go too, up to but not including the output folder. A folder that is already
+    // gone is fine. Links are never removed.
+    private void RemoveEmptyFolders(string folder, TextWriter output)
     {
-        for (var info = folder;
-             info is not null && !Paths.Comparer.Equals(info.FullName, root) && !Paths.IsLink(info) && !info.EnumerateFileSystemInfos().Any();
-             info = info.Parent)
+        for (var info = new DirectoryInfo(folder); info is not null && !Paths.Comparer.Equals(info.FullName, root); info = info.Parent)
         {
-            info.Delete();
+            try
+            {
+                info.Refresh();
+                if (!info.Exists)
+                {
+                    continue;
+                }
+
+                if (Paths.IsLink(info) || info.EnumerateFileSystemInfos().Any())
+                {
+                    return;
+                }
+
+                info.Delete();
+            }
+            catch (DirectoryNotFoundException)
+            {
+                // Already gone.
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                output.WriteLine($"{info.FullName}: warning: This empty folder could not be removed: {exception.Message}");
+                return;
+            }
         }
     }
 
     private string Relative(string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
 
-    private static void TryDelete(string path)
+    private static bool TryDelete(string path, out string? problem)
     {
+        problem = null;
         try
         {
             File.Delete(path);
+            return true;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // Already gone, with its folder.
+            return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            // Left behind: its name does not end with .csx, so no later run takes it for a script.
+            problem = exception.Message;
+            return false;
         }
     }
 
-    private static void TryDeleteEmptyFolder(string folder)
-    {
-        try
-        {
-            if (!Directory.EnumerateFileSystemEntries(folder).Any())
-            {
-                Directory.Delete(folder);
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            // Left behind, empty.
-        }
-    }
+    private static string NewName(string path, string extension) => $"{path}.{Guid.NewGuid():N}.{extension}";
 
     /// <summary>How one script is written.</summary>
     /// <param name="Script">The script.</param>
@@ -308,4 +374,193 @@ internal sealed class OutputFolder
     /// <param name="Existing">The file at the target now, with the case of its name on disk, or null.</param>
     /// <param name="Changed">Whether the target must be written.</param>
     private sealed record ScriptPlan(GeneratedScript Script, string Path, byte[] Bytes, string? Existing, bool Changed);
+
+    /// <summary>The changes of one update, each of which can be undone until the backups are deleted.</summary>
+    private sealed class Changes(OutputFolder folder, TextWriter output)
+    {
+        private readonly List<string> createdFolders = [];
+        private readonly List<(ScriptPlan Plan, string Temporary)> staged = [];
+        private readonly List<string> temporaries = [];
+        private readonly List<(string Path, string? Backup)> undo = [];
+        private (string Path, string What) failing;
+
+        /// <summary>The backups to delete when the update succeeds.</summary>
+        public List<string> Backups { get; } = [];
+
+        /// <summary>The stale files removed.</summary>
+        public List<string> Removed { get; } = [];
+
+        /// <summary>The folders of the stale files.</summary>
+        public HashSet<string> StaleFolders { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Writes every changed script to a temporary file beside its target.</summary>
+        public bool Stage(IEnumerable<ScriptPlan> plans) => Try(() =>
+        {
+            CreateFolders(folder.root);
+            foreach (var plan in plans)
+            {
+                CreateFolders(Path.GetDirectoryName(plan.Path)!);
+                var temporary = NewName(plan.Path, "tmp");
+                Failing(plan.Path, "The script could not be written beside its target");
+                folder.hook?.Invoke(OutputStep.WriteTemporary, temporary);
+                temporaries.Add(temporary);
+                File.WriteAllBytes(temporary, plan.Bytes);
+                staged.Add((plan, temporary));
+            }
+        });
+
+        /// <summary>Puts every temporary file in place of its target, keeping the file there as a backup.</summary>
+        public bool Replace() => Try(() =>
+        {
+            foreach (var (plan, temporary) in staged)
+            {
+                Failing(plan.Path, "The script could not be put in place");
+                folder.hook?.Invoke(OutputStep.Replace, plan.Path);
+                if (plan.Existing is { } existing)
+                {
+                    Failing(existing, "The file could not be replaced");
+                    SetAside(existing);
+                }
+
+                Failing(plan.Path, "The script could not be put in place");
+                File.Move(temporary, plan.Path);
+                temporaries.Remove(temporary);
+                undo.Add((plan.Path, null));
+            }
+        });
+
+        /// <summary>
+        /// Sets aside every stale file the folder still lists under exactly its name. One already gone, or that was
+        /// the same file as a target under a name differing only in case, is left alone.
+        /// </summary>
+        public bool Remove(IEnumerable<FileInfo> stale) => Try(() =>
+        {
+            foreach (var file in stale.Select(file => file.FullName))
+            {
+                StaleFolders.Add(Path.GetDirectoryName(file)!);
+                if (!IsListed(file))
+                {
+                    continue;
+                }
+
+                Failing(file, "The file could not be removed");
+                folder.hook?.Invoke(OutputStep.Remove, file);
+                if (SetAside(file))
+                {
+                    Removed.Add(file);
+                }
+            }
+        });
+
+        /// <summary>
+        /// Undoes every change made so far and writes what failed. Returns the exit code of the run.
+        /// </summary>
+        public int Undo(int count)
+        {
+            var whole = true;
+            for (var index = undo.Count - 1; index >= 0; index--)
+            {
+                var (path, backup) = undo[index];
+                try
+                {
+                    if (backup is null)
+                    {
+                        File.Delete(path);
+                    }
+                    else
+                    {
+                        File.Move(backup, path);
+                    }
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    whole = false;
+                    output.WriteLine(backup is null
+                        ? $"{path}: error: The new script could not be taken away again: {exception.Message}"
+                        : $"{path}: error: The previous version could not be put back; it is kept as '{backup}': {exception.Message}");
+                }
+            }
+
+            foreach (var temporary in temporaries)
+            {
+                TryDelete(temporary, out _);
+            }
+
+            for (var index = createdFolders.Count - 1; index >= 0; index--)
+            {
+                try
+                {
+                    if (!Directory.EnumerateFileSystemEntries(createdFolders[index]).Any())
+                    {
+                        Directory.Delete(createdFolders[index]);
+                    }
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    // Left behind, empty: a folder holds no script.
+                }
+            }
+
+            if (whole)
+            {
+                return folder.NothingWritten(count, output);
+            }
+
+            output.WriteLine($"The output folder '{folder.root}' was only partly updated: fix the problem, then run the tool again.");
+            return 1;
+        }
+
+        private void Failing(string path, string what) => failing = (path, what);
+
+        // Runs the steps; on a failure, writes it, naming the file, and returns false.
+        private bool Try(Action steps)
+        {
+            try
+            {
+                steps();
+                return true;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                output.WriteLine($"{failing.Path}: error: {failing.What}: {exception.Message}");
+                return false;
+            }
+        }
+
+        // Renames a file to a backup beside it. Returns false when the file is already gone.
+        private bool SetAside(string path)
+        {
+            var backup = NewName(path, "bak");
+            try
+            {
+                File.Move(path, backup);
+            }
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return false;
+            }
+
+            undo.Add((path, backup));
+            Backups.Add(backup);
+            return true;
+        }
+
+        // Creates a folder and the missing folders above it, and notes each one created, from the outside in.
+        private void CreateFolders(string path)
+        {
+            if (Directory.Exists(path))
+            {
+                return;
+            }
+
+            if (Path.GetDirectoryName(path) is { } parent)
+            {
+                CreateFolders(parent);
+            }
+
+            Failing(path, "The folder could not be created");
+            Directory.CreateDirectory(path);
+            createdFolders.Add(path);
+        }
+    }
 }

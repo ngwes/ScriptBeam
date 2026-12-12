@@ -76,17 +76,17 @@ public sealed class Workspace : IDisposable
         RunWith(["--input", Input, "--output", Output, "--assembly", AssemblyPath, .. extra]);
 
     /// <summary>Runs the tool with exactly these arguments.</summary>
-    public static ToolResult RunWith(params string[] args) => RunWith(args, beforeTemporaryWrite: null);
+    public static ToolResult RunWith(params string[] args) => RunWith(args, hook: null);
 
-    /// <summary>Runs the tool on the workspace, calling a hook before each temporary file is written.</summary>
-    public ToolResult RunFailing(Action<string> beforeTemporaryWrite) =>
-        RunWith(["--input", Input, "--output", Output, "--assembly", AssemblyPath], beforeTemporaryWrite);
+    /// <summary>Runs the tool on the workspace, calling a hook before each step that changes the output folder.</summary>
+    internal ToolResult RunHooked(Action<OutputStep, string> hook) =>
+        RunWith(["--input", Input, "--output", Output, "--assembly", AssemblyPath], hook);
 
-    private static ToolResult RunWith(string[] args, Action<string>? beforeTemporaryWrite)
+    private static ToolResult RunWith(string[] args, Action<OutputStep, string>? hook)
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
-        var exitCode = CommandLineTool.Run(args, output, error, beforeTemporaryWrite);
+        var exitCode = CommandLineTool.Run(args, output, error, hook);
         return new ToolResult(exitCode, output.ToString(), error.ToString());
     }
 

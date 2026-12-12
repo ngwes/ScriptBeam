@@ -170,9 +170,9 @@ public class OutputFolderTests
         var folders = workspace.Folders();
         var writes = 0;
 
-        var result = workspace.RunFailing(temporary =>
+        var result = workspace.RunHooked((step, _) =>
         {
-            if (++writes == 3)
+            if (step == OutputStep.WriteTemporary && ++writes == 3)
             {
                 throw new IOException("The disk is full.");
             }
@@ -181,13 +181,243 @@ public class OutputFolderTests
         Assert.Equal(1, result.ExitCode);
         Assert.Equal(
             [
-                $"{workspace.Output}: error: The output folder could not be updated: The disk is full.",
+                $"{Path.Combine(workspace.Output, "zz", "rounding.csx")}: error: The script could not be written beside its target: The disk is full.",
                 $"3 script(s) generated and checked, but the output folder cannot be updated. Nothing was written to '{workspace.Output}'.",
             ],
             result.Lines);
         Assert.Equal("", result.Error);
         Assert.Equal(before, workspace.Snapshot());
         Assert.Equal(folders, workspace.Folders());
+    }
+
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(true, 3)]
+    [InlineData(false, 1)]
+    [InlineData(false, 2)]
+    public void A_failure_while_replacing_or_removing_leaves_the_output_folder_as_it_was(bool replacing, int at)
+    {
+        var failing = replacing ? OutputStep.Replace : OutputStep.Remove;
+        using var workspace = ThreeScripts();
+        var before = workspace.Snapshot();
+        var folders = workspace.Folders();
+        var count = 0;
+        string? failed = null;
+
+        var result = workspace.RunHooked((step, path) =>
+        {
+            if (step == failing && ++count == at)
+            {
+                failed = path;
+                throw new IOException("The file is in use.");
+            }
+        });
+
+        Assert.Equal(1, result.ExitCode);
+        var what = failing == OutputStep.Replace ? "The script could not be put in place" : "The file could not be removed";
+        Assert.Equal(
+            [
+                $"{failed}: error: {what}: The file is in use.",
+                $"3 script(s) generated and checked, but the output folder cannot be updated. Nothing was written to '{workspace.Output}'.",
+            ],
+            result.Lines);
+        Assert.Equal(before, workspace.Snapshot());
+        Assert.Equal(folders, workspace.Folders());
+    }
+
+    [FactOnWindows]
+    public void A_script_held_open_by_another_program_leaves_the_output_folder_as_it_was()
+    {
+        using var workspace = ThreeScripts();
+        var locked = Path.Combine(workspace.Output, "seasonal", "winter.csx");
+        var before = workspace.Snapshot();
+
+        ToolResult result;
+        using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            result = workspace.Run();
+        }
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.StartsWith($"{locked}: error: This file cannot be replaced: ", result.Lines[0], StringComparison.Ordinal);
+        Assert.Equal(2, result.Lines.Length);
+        Assert.Equal(before, workspace.Snapshot());
+    }
+
+    [FactOnWindows]
+    public void A_file_to_remove_held_open_by_another_program_leaves_the_output_folder_as_it_was()
+    {
+        using var workspace = ThreeScripts();
+        var locked = Path.Combine(workspace.Output, "old", "stale.csx");
+        var before = workspace.Snapshot();
+
+        ToolResult result;
+        using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            result = workspace.Run();
+        }
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.StartsWith($"{locked}: error: This file cannot be removed: ", result.Lines[0], StringComparison.Ordinal);
+        Assert.Equal(before, workspace.Snapshot());
+    }
+
+    [FactOnWindows]
+    public void A_script_locked_while_the_scripts_are_replaced_leaves_the_output_folder_as_it_was()
+    {
+        using var workspace = ThreeScripts();
+        var locked = Path.Combine(workspace.Output, "seasonal", "winter.csx");
+        var before = workspace.Snapshot();
+        var folders = workspace.Folders();
+        FileStream? held = null;
+
+        ToolResult result;
+        try
+        {
+            result = workspace.RunHooked((step, path) =>
+            {
+                if (step == OutputStep.Replace && path == locked)
+                {
+                    held = new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.Read);
+                }
+            });
+        }
+        finally
+        {
+            held?.Dispose();
+        }
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.StartsWith($"{locked}: error: The file could not be replaced: ", result.Lines[0], StringComparison.Ordinal);
+        Assert.Equal(
+            $"3 script(s) generated and checked, but the output folder cannot be updated. Nothing was written to '{workspace.Output}'.",
+            result.Lines[1]);
+        Assert.Equal(before, workspace.Snapshot());
+        Assert.Equal(folders, workspace.Folders());
+    }
+
+    [Fact]
+    public void A_file_to_remove_that_is_already_gone_is_not_an_error()
+    {
+        using var workspace = ThreeScripts();
+        var stale = Path.Combine(workspace.Output, "old", "stale.csx");
+
+        var result = workspace.RunHooked((step, path) =>
+        {
+            if (step == OutputStep.Remove && path == stale)
+            {
+                File.Delete(stale);
+            }
+        });
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(
+            [
+                "first.csx (removed: no .cs file generates it)",
+                "discount.cs -> discount.csx (written)",
+                "seasonal/winter.cs -> seasonal/winter.csx (written)",
+                "zz/rounding.cs -> zz/rounding.csx (written)",
+                "3 script(s) generated and checked, 1 removed.",
+            ],
+            result.Lines);
+        Assert.False(Directory.Exists(Path.Combine(workspace.Output, "old")));
+    }
+
+    [Fact]
+    public void A_folder_to_remove_that_is_already_gone_is_not_an_error()
+    {
+        using var workspace = ThreeScripts();
+        var old = Path.Combine(workspace.Output, "old");
+
+        var result = workspace.RunHooked((step, path) =>
+        {
+            if (step == OutputStep.Remove && Path.GetFileName(path) == "first.csx")
+            {
+                Directory.Delete(old, recursive: true);
+            }
+        });
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("3 script(s) generated and checked, 1 removed.", result.Lines[^1]);
+        Assert.Equal(["discount.csx", "seasonal/winter.csx", "zz/rounding.csx"], workspace.Snapshot().Keys);
+        Assert.Equal(["seasonal", "zz"], workspace.Folders());
+    }
+
+    [Fact]
+    public void Temporary_files_and_backups_left_by_a_stopped_run_are_removed()
+    {
+        using var workspace = new Workspace().Build(new ScriptClass("Discount"));
+        workspace.Write("discount.cs", RunTests.Source("Discount"));
+        workspace.WriteOutput("discount.csx.0123456789abcdef0123456789abcdef.tmp", "return 0m;\n");
+        workspace.WriteOutput("old/rule.csx.fedcba9876543210fedcba9876543210.bak", "return 0m;\n");
+        workspace.WriteOutput("notes.tmp", "kept");
+        workspace.WriteOutput("rule.csx.backup.bak", "kept");
+
+        var result = workspace.Run();
+
+        Assert.Equal(
+            [
+                "discount.csx.0123456789abcdef0123456789abcdef.tmp (removed: left over from a run that was stopped)",
+                "old/rule.csx.fedcba9876543210fedcba9876543210.bak (removed: left over from a run that was stopped)",
+                "discount.cs -> discount.csx (written)",
+                "1 script(s) generated and checked.",
+            ],
+            result.Lines);
+        Assert.Equal(["discount.csx", "notes.tmp", "rule.csx.backup.bak"], workspace.Snapshot().Keys);
+    }
+
+    [FactOnCaseInsensitiveFileSystem]
+    public void A_script_renamed_only_in_case_is_kept_where_names_are_compared_with_case()
+    {
+        // As on a file system that ignores case, mounted where names are usually compared with case.
+        using var folder = new TempFolder();
+        File.WriteAllText(Path.Combine(folder.Path, "discount.csx"), "return 0m;\n");
+        using var output = new StringWriter();
+
+        var exitCode = new OutputFolder(folder.Path, names: StringComparer.Ordinal)
+            .Update([new GeneratedScript("Discount.cs", "Discount.csx", "return 1m;\n")], output);
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(["Discount.csx"], Directory.GetFiles(folder.Path).Select(Path.GetFileName));
+        Assert.Equal("return 1m;\n", File.ReadAllText(Path.Combine(folder.Path, "Discount.csx")));
+    }
+
+    [FactOnCaseInsensitiveFileSystem]
+    public void A_failure_after_a_script_renamed_only_in_case_puts_back_the_previous_name()
+    {
+        using var workspace = new Workspace().Build(new ScriptClass("Discount"), new ScriptClass("Winter"));
+        var source = workspace.Write("Discount.cs", RunTests.Source("Discount"));
+        workspace.Run();
+        File.Move(source, source + ".renaming");
+        File.Move(source + ".renaming", Path.Combine(workspace.Input, "discount.cs"));
+        workspace.Write("winter.cs", RunTests.Source("Winter"));
+        var before = workspace.Snapshot();
+
+        var result = workspace.RunHooked((step, path) =>
+        {
+            if (step == OutputStep.Replace && Path.GetFileName(path) == "winter.csx")
+            {
+                throw new IOException("The file is in use.");
+            }
+        });
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(["Discount.csx"], before.Keys);
+        Assert.Equal(before, workspace.Snapshot());
+    }
+
+    // Three scripts: two replace older versions, one is new; and two .csx files that no script generates.
+    private static Workspace ThreeScripts()
+    {
+        var workspace = new Workspace().Build(new ScriptClass("Discount"), new ScriptClass("Winter"), new ScriptClass("Rounding"));
+        workspace.Write("discount.cs", RunTests.Source("Discount"));
+        workspace.Write("seasonal/winter.cs", RunTests.Source("Winter"));
+        workspace.Write("zz/rounding.cs", RunTests.Source("Rounding"));
+        workspace.WriteOutput("discount.csx", "// an older version\nreturn 0m;\n");
+        workspace.WriteOutput("seasonal/winter.csx", "// an older version\nreturn 0m;\n");
+        workspace.WriteOutput("first.csx", "return 1m;\n");
+        workspace.WriteOutput("old/stale.csx", "return 2m;\n");
+        return workspace;
     }
 
     [FactOnCaseInsensitiveFileSystem]
