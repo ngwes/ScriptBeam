@@ -22,27 +22,42 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
-      # The Redis tests start a Linux container, which the Windows runners cannot run.
+      # The Redis tests start a Linux container, which the Windows runners cannot run. The Package tests pack
+      # ScriptBeam.Authoring and build small solutions against it with the dotnet command: no container.
       - name: Test
         if: runner.os == 'Linux'
         run: dotnet test ScriptBeam.slnx -c Release
       - name: Test, without the Redis tests
         if: runner.os == 'Windows'
         run: dotnet test ScriptBeam.slnx -c Release --filter "Category!=Redis"
-      - name: Pack, and check that the packed assembly carries no path of the runner
+      - name: Pack, and check that no assembly built here carries a path of the runner
         if: runner.os == 'Linux'
         shell: bash
         run: |
           dotnet pack src/ScriptBeam -c Release -o artifacts -p:ContinuousIntegrationBuild=true
-          unzip -q -o artifacts/ScriptBeam.*.nupkg -d artifacts/package
-          dll=artifacts/package/lib/net10.0/ScriptBeam.dll
-          test -f "$dll"
-          status=0
-          grep -q -a -F "$GITHUB_WORKSPACE" "$dll" || status=$?
-          if [ "$status" -eq 0 ]; then
-            echo "::error::The packed ScriptBeam.dll contains the workspace path $GITHUB_WORKSPACE."
-            exit 1
-          elif [ "$status" -ne 1 ]; then
-            echo "::error::Searching the packed ScriptBeam.dll failed."
-            exit 1
-          fi
+          dotnet pack src/ScriptBeam.Authoring -c Release -o artifacts -p:ContinuousIntegrationBuild=true
+          unzip -q -o artifacts/ScriptBeam.[0-9]*.nupkg -d artifacts/engine
+          unzip -q -o artifacts/ScriptBeam.Authoring.[0-9]*.nupkg -d artifacts/authoring
+          failed=0
+          for dll in \
+            artifacts/engine/lib/net10.0/ScriptBeam.dll \
+            artifacts/authoring/analyzers/dotnet/cs/ScriptBeam.Authoring.dll \
+            artifacts/authoring/tools/net10.0/any/ScriptBeam.Authoring.Tool.dll \
+            artifacts/authoring/tools/net10.0/any/ScriptBeam.dll
+          do
+            if [ ! -f "$dll" ]; then
+              echo "::error::$dll is not in its package."
+              failed=1
+              continue
+            fi
+            status=0
+            grep -q -a -F "$GITHUB_WORKSPACE" "$dll" || status=$?
+            if [ "$status" -eq 0 ]; then
+              echo "::error::$dll contains the workspace path $GITHUB_WORKSPACE."
+              failed=1
+            elif [ "$status" -ne 1 ]; then
+              echo "::error::Searching $dll failed."
+              failed=1
+            fi
+          done
+          exit "$failed"

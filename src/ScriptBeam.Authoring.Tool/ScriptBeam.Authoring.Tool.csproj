@@ -8,11 +8,10 @@
     <!-- Scripts are checked against the framework the tool runs on. Run on .NET 10, the framework the engine targets;
          only when no .NET 10 runtime is installed, on the lowest newer major version that is. -->
     <RollForward>Major</RollForward>
-  </PropertyGroup>
-
-  <!-- In Release builds, paths under the repository are written as /_/ in the assembly and its PDB. -->
-  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
-    <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../'))=/_/</PathMap>
+    <!-- The tool ships inside the ScriptBeam.Authoring package and runs through the dotnet host of the build, on any
+         operating system: no native launcher, and the compiler's messages in English only. -->
+    <UseAppHost>false</UseAppHost>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
 
   <ItemGroup>
@@ -25,5 +24,19 @@
     <!-- The tests of the README run the tool in-process on its examples. -->
     <InternalsVisibleTo Include="ScriptBeam.Tests" />
   </ItemGroup>
+
+  <!-- The files the tool needs to run, as a framework-dependent publish would copy them, without symbols and
+       documentation. The ScriptBeam.Authoring package puts them under tools/. Each file has its path in the folder of
+       the tool in the RelativePath metadata. The references are resolved first: the files of the projects the tool
+       references are only known then, and a pack without a build does not resolve them. -->
+  <PropertyGroup Condition="'$(NoBuild)' == 'true'">
+    <BuildProjectReferences>false</BuildProjectReferences>
+  </PropertyGroup>
+
+  <Target Name="GetToolPackageFiles" DependsOnTargets="ResolveReferences;ComputeResolvedFilesToPublishList" Returns="@(_ToolPackageFile)">
+    <ItemGroup>
+      <_ToolPackageFile Include="@(ResolvedFileToPublish)" Condition="'%(Extension)' != '.pdb' and '%(Extension)' != '.xml'" />
+    </ItemGroup>
+  </Target>
 
 </Project>

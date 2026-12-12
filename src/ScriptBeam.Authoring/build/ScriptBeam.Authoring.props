@@ -1,0 +1,30 @@
+<Project>
+
+  <!--
+    Settings of the project of the script classes. Each one keeps the value the project gives it, here or later.
+
+    ScriptBeamOutputFolder     Required: the folder of the generated .csx scripts. A relative path is relative to the
+                               folder of the project.
+    ScriptBeamScriptsFolder    The folder of the script classes, searched with its subfolders. A relative path is
+                               relative to the folder of the project. Scripts by default.
+    ScriptBeamGenerateScripts  false: the build does not generate the scripts. true by default.
+    ScriptBeamDefaultImports   false: the engine is taken to import only the ScriptBeamImport namespaces, and the
+                               project gets no global using for the namespaces the engine imports by default. true by
+                               default.
+
+    Items:
+    ScriptBeamImport           A namespace the engine imports in addition to its defaults. Also a global using of the
+                               project, so that the class sees what the script sees.
+    ScriptBeamReference        An assembly the engine references. A relative path is relative to the folder of the
+                               project.
+  -->
+  <PropertyGroup>
+    <ScriptBeamScriptsFolder Condition="'$(ScriptBeamScriptsFolder)' == ''">Scripts</ScriptBeamScriptsFolder>
+    <ScriptBeamGenerateScripts Condition="'$(ScriptBeamGenerateScripts)' == ''">true</ScriptBeamGenerateScripts>
+    <ScriptBeamDefaultImports Condition="'$(ScriptBeamDefaultImports)' == ''">true</ScriptBeamDefaultImports>
+    <!-- The tool loads the assembly of the scripts to read the context and result types: what they depend on must be
+         in the same folder. -->
+    <CopyLocalLockFileAssemblies Condition="'$(CopyLocalLockFileAssemblies)' == ''">true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+</Project>
