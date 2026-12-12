@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using ScriptBeam.Authoring.Package.Tests.Fixtures;
 
 namespace ScriptBeam.Authoring.Package.Tests;
@@ -163,7 +164,19 @@ public partial class PackageContentTests
         Assert.Equal(File.ReadAllBytes(Path.Combine(Repo.Root, Notices)), PackageFeed.ReadEntry(package, Notices));
     }
 
-    private static string? Repository(System.Xml.Linq.XDocument nuspec) =>
+    [Fact]
+    public void The_default_global_usings_of_the_package_are_the_default_imports_of_the_engine()
+    {
+        var targets = XDocument.Load(new MemoryStream(PackageFeed.ReadEntry(PackageFeed.Instance.AuthoringPackage, "build/ScriptBeam.Authoring.targets")));
+        var defaults = targets.Root!.Elements("ItemGroup")
+            .Where(group => (group.Attribute("Condition")?.Value ?? "").Contains("ScriptBeamDefaultImports", StringComparison.Ordinal))
+            .SelectMany(group => group.Elements("Using"))
+            .Select(@using => @using.Attribute("Include")!.Value);
+
+        Assert.Equal(new ScriptEngineOptions().Imports, defaults);
+    }
+
+    private static string? Repository(XDocument nuspec) =>
         Nuspec.MetadataElement(nuspec).Elements().SingleOrDefault(element => element.Name.LocalName == "repository")?.Attribute("url")?.Value;
 
     private static string[] WithoutCoreProperties(string[] entries) =>
