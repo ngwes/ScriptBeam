@@ -212,14 +212,91 @@ public class CommandLineTests
         Assert.True(File.Exists(Path.Combine(workspace.Output, "old.csx")));
     }
 
-    [Fact]
-    public void A_folder_whose_subfolder_holds_a_project_is_an_output_folder()
+    [Theory]
+    [InlineData("Shop.App/Shop.App.csproj")]
+    [InlineData("tools/build/Shop.slnx")]
+    [InlineData("vendor/library/.git")]
+    public void A_folder_with_a_repository_a_solution_or_a_project_anywhere_under_it_is_not_an_output_folder(string entry)
     {
         using var workspace = new Workspace().Build(new ScriptClass("Discount"));
         workspace.Write("discount.cs", Discount);
-        workspace.WriteOutput("nested/Shop.App.csproj", "");
+        var build = workspace.WriteOutput("Shop.App/tools/build.csx", "return 1m;\n");
+        workspace.WriteOutput(entry, "");
 
-        Assert.Equal(0, workspace.Run().ExitCode);
+        var result = workspace.Run();
+
+        AssertUsageError(
+            result,
+            $"The output folder '{workspace.Output}' holds '{entry}': the output folder must be a folder of its own, " +
+            "because every .csx file under it that the run does not generate is deleted.");
+        Assert.True(File.Exists(build));
+    }
+
+    [Fact]
+    public void An_output_folder_that_is_a_link_to_the_input_folder_is_refused()
+    {
+        using var workspace = new Workspace().Build(new ScriptClass("Discount"));
+        workspace.Write("discount.cs", Discount);
+        var handWritten = Path.Combine(workspace.Input, "rounding.csx");
+        File.WriteAllText(handWritten, "return 1m;\n");
+        var links = Path.Combine(workspace.Root, "links");
+        Links.LinkFolder(Path.Combine(links, "same"), workspace.Input);
+        Links.LinkFolder(Path.Combine(links, "above"), workspace.Root);
+        string[] outputs =
+        [
+            Path.Combine(links, "same"),
+            Path.Combine(links, "same", "generated"),
+            Path.Combine(links, "above", "Scripts"),
+            Path.Combine(links, "above", "Scripts", "generated"),
+        ];
+
+        foreach (var output in outputs)
+        {
+            var result = Workspace.RunWith("--input", workspace.Input, "--output", output, "--assembly", workspace.AssemblyPath);
+
+            AssertUsageError(
+                result,
+                $"The output folder '{output}' must not be the input folder, be inside it or contain it: " +
+                "every .csx file under the output folder that the run does not generate is deleted.");
+        }
+
+        Assert.Equal(["discount.cs", "rounding.csx"], Directory.GetFiles(workspace.Input).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void An_input_folder_given_through_a_link_to_a_folder_inside_the_output_folder_is_refused()
+    {
+        using var workspace = new Workspace().Build(new ScriptClass("Discount"));
+        var sources = Path.Combine(workspace.Output, "sources");
+        Directory.CreateDirectory(sources);
+        File.WriteAllText(Path.Combine(sources, "discount.cs"), Discount);
+        var input = Path.Combine(workspace.Root, "links", "sources");
+        Links.LinkFolder(input, sources);
+
+        var result = Workspace.RunWith("--input", input, "--output", workspace.Output, "--assembly", workspace.AssemblyPath);
+
+        AssertUsageError(
+            result,
+            $"The output folder '{workspace.Output}' must not be the input folder, be inside it or contain it: " +
+            "every .csx file under the output folder that the run does not generate is deleted.");
+    }
+
+    [FactOnWindows]
+    public void An_output_folder_written_with_the_long_path_prefix_is_compared_as_the_same_folder()
+    {
+        using var workspace = new Workspace().Build(new ScriptClass("Discount"));
+        workspace.Write("discount.cs", Discount);
+        var handWritten = Path.Combine(workspace.Input, "rounding.csx");
+        File.WriteAllText(handWritten, "return 1m;\n");
+        var output = @"\\?\" + workspace.Input;
+
+        var result = Workspace.RunWith("--input", workspace.Input, "--output", output, "--assembly", workspace.AssemblyPath);
+
+        AssertUsageError(
+            result,
+            $"The output folder '{output}' must not be the input folder, be inside it or contain it: " +
+            "every .csx file under the output folder that the run does not generate is deleted.");
+        Assert.True(File.Exists(handWritten));
     }
 
     [Fact]

@@ -154,7 +154,8 @@ internal sealed class ToolOptions
 
     /// <summary>
     /// Why a folder cannot be the output folder, or null when it can: every <c>.csx</c> file under the output folder
-    /// that the run does not generate is deleted, so it must not hold anything else that matters.
+    /// that the run does not generate is deleted, so it must not hold anything else that matters. The folders are
+    /// compared as the file system resolves them, through links.
     /// </summary>
     private static string? OutputProblem(string input, string output)
     {
@@ -163,12 +164,14 @@ internal sealed class ToolOptions
             return $"The output folder '{output}' is a file.";
         }
 
-        if (Paths.Comparer.Equals(Path.GetPathRoot(output), output))
+        var resolvedOutput = Paths.Resolve(output);
+        var resolvedInput = Paths.Resolve(input);
+        if (Paths.Comparer.Equals(Path.GetPathRoot(resolvedOutput), resolvedOutput))
         {
             return $"The output folder '{output}' is the root of a drive or file system: {OwnFolder}";
         }
 
-        if (Paths.IsSameOrInside(output, input) || Paths.IsSameOrInside(input, output))
+        if (Paths.IsSameOrInside(resolvedOutput, resolvedInput) || Paths.IsSameOrInside(resolvedInput, resolvedOutput))
         {
             return $"The output folder '{output}' must not be the input folder, be inside it or contain it: " +
                 "every .csx file under the output folder that the run does not generate is deleted.";
@@ -176,11 +179,13 @@ internal sealed class ToolOptions
 
         if (Directory.Exists(output))
         {
-            var marker = new DirectoryInfo(output).EnumerateFileSystemInfos()
+            // Anywhere under the output folder, except through links, which the tool never goes into.
+            var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
+            var marker = new DirectoryInfo(output).EnumerateFileSystemInfos("*", options)
                 .FirstOrDefault(entry => Paths.Comparer.Equals(entry.Name, ".git") || (entry is FileInfo && IsSolutionOrProject(entry.Name)));
             if (marker is not null)
             {
-                return $"The output folder '{output}' holds '{marker.Name}': {OwnFolder}";
+                return $"The output folder '{output}' holds '{Path.GetRelativePath(output, marker.FullName).Replace('\\', '/')}': {OwnFolder}";
             }
         }
 
