@@ -339,6 +339,97 @@ public class ContextMemberTests
     }
 
     [Fact]
+    public void Default_values_that_are_not_numbers_or_infinite_are_written_as_named_constants()
+    {
+        var both = ScriptAndClass.Compile(
+            """
+            namespace Shop
+            {
+                public class ScaleContext
+                {
+                    public double Scale(
+                        double factor = double.NaN,
+                        double high = double.PositiveInfinity,
+                        double low = double.NegativeInfinity,
+                        float weight = float.NaN,
+                        float top = float.PositiveInfinity,
+                        float bottom = float.NegativeInfinity) => factor;
+                }
+            }
+            """,
+            "Shop.ScaleContext",
+            typeof(double),
+            "return Scale() + Scale(1d, top: 2f);");
+
+        both.AssertBothCompile();
+        Assert.Contains(
+            "private double Scale(double factor = double.NaN, double high = double.PositiveInfinity, double low = double.NegativeInfinity, " +
+            "float weight = float.NaN, float top = float.PositiveInfinity, float bottom = float.NegativeInfinity) => throw null!;",
+            both.GeneratedSource);
+    }
+
+    [Fact]
+    public void Scoped_and_ref_readonly_parameters_are_kept()
+    {
+        var both = ScriptAndClass.Compile(
+            """
+            namespace Shop
+            {
+                public class SpanContext
+                {
+                    public int Sum(scoped ReadOnlySpan<int> values) => values.Length;
+
+                    public int Peek(ref readonly int value) => value;
+
+                    public void Fill(scoped ref Span<int> target)
+                    {
+                    }
+                }
+            }
+            """,
+            "Shop.SpanContext",
+            typeof(int),
+            "ReadOnlySpan<int> values = [1, 2]; Span<int> target = stackalloc int[2]; Fill(ref target); var x = 1; return Sum(values) + Peek(in x) + Peek(ref x);");
+
+        both.AssertBothCompile();
+        Assert.Contains("private int Sum(scoped global::System.ReadOnlySpan<int> values) => throw null!;", both.GeneratedSource);
+        Assert.Contains("private int Peek(ref readonly int value) => throw null!;", both.GeneratedSource);
+        Assert.Contains("private void Fill(scoped ref global::System.Span<int> target) => throw null!;", both.GeneratedSource);
+    }
+
+    [Fact]
+    public void Static_abstract_and_static_virtual_interface_members_are_left_out()
+    {
+        var run = GeneratorRun.For(Shop.EngineImports, """
+            namespace Shop
+            {
+                public interface IPricing
+                {
+                    static abstract decimal BaseRate { get; }
+
+                    static virtual decimal Surcharge() => 0m;
+
+                    decimal Total { get; }
+                }
+            }
+            """, """
+            using Shop;
+
+            partial class Pricing : Script<IPricing, decimal>
+            {
+                protected override decimal Run() => Total;
+            }
+            """);
+
+        // Such an interface cannot be a type argument; that is the only error, and the generated file adds none.
+        Assert.Equal(["CS8920"], run.ErrorIds);
+        var source = run.Source("Pricing.Context.g.cs");
+        Assert.Contains("private decimal Total { get => throw null!; }", source);
+        Assert.DoesNotContain("BaseRate", source);
+        Assert.DoesNotContain("Surcharge", source);
+    }
+
+    [Fact]
     public void Members_of_any_type_shape_are_written_so_that_they_compile()
     {
         var run = GeneratorRun.For(Shop.EngineImports, Shop.Domain, """

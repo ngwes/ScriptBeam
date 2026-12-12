@@ -136,6 +136,38 @@ public class GeneratedSourceTests
     }
 
     [Fact]
+    public void Script_classes_whose_names_differ_only_in_case_get_hint_names_unique_without_regard_to_case()
+    {
+        const string vat = """
+            namespace Shop.Rules
+            {
+                partial class Vat : Script<DiscountContext, decimal>
+                {
+                    protected override decimal Run() => Order.Total * 0.2m;
+                }
+            }
+            """;
+        const string upperVat = """
+            namespace Shop.Rules
+            {
+                partial class VAT : Script<DiscountContext, decimal>
+                {
+                    protected override decimal Run() => Order.Total * 0.22m;
+                }
+            }
+            """;
+
+        var run = GeneratorRun.For(Shop.EngineImports, Shop.Domain, vat, upperVat);
+        var swapped = GeneratorRun.For(Shop.EngineImports, Shop.Domain, upperVat, vat);
+
+        run.AssertCompilesCleanly();
+        string[] expected = ["ScriptBeam.Authoring.g.cs", "Shop.Rules.VAT.Context.g.cs", "Shop.Rules.Vat.2.Context.g.cs"];
+        Assert.Equal(expected, run.HintNames.Order(StringComparer.Ordinal));
+        Assert.Equal(expected, swapped.HintNames.Order(StringComparer.Ordinal));
+        Assert.Contains("partial class Vat\n", run.Source("Shop.Rules.Vat.2.Context.g.cs"));
+    }
+
+    [Fact]
     public void A_script_class_split_over_several_files_gets_one_context_file()
     {
         var run = GeneratorRun.For(Shop.EngineImports, Shop.Domain, """

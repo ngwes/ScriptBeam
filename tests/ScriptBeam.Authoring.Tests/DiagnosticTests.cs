@@ -198,6 +198,62 @@ public class DiagnosticTests
     }
 
     // The script class is declared in the last source of the run.
+    [Theory]
+    [InlineData("public bool Has((int a, int b) pair) => true;", "private bool Has((int c, int d) other) => false;")]
+    [InlineData("public void Put(object value) { }", "private void Put(dynamic value) { }")]
+    [InlineData("public void Put(List<(string Sku, int Quantity)> lines) { }", "private void Put(List<(string, int)> items) { }")]
+    [InlineData("public void Put(nint value) { }", "private void Put(System.IntPtr value) { }")]
+    [InlineData("public void Put(string? value) { }", "private void Put(string value) { }")]
+    public void SBA002_is_reported_for_a_context_method_with_the_same_signature_as_a_method_of_the_class(string contextMethod, string classMethod)
+    {
+        var run = GeneratorRun.For(Shop.EngineImports, $$"""
+            namespace Shop
+            {
+                public class StockContext
+                {
+                    {{contextMethod}}
+                }
+            }
+            """, $$"""
+            using Shop;
+
+            partial class Stock : Script<StockContext, int>
+            {
+                protected override int Run() => 0;
+
+                {{classMethod}}
+            }
+            """);
+
+        Assert.Equal("SBA002", Assert.Single(run.GeneratorDiagnostics).Id);
+        Assert.Empty(run.CompilationProblems);
+    }
+
+    [Fact]
+    public void A_context_method_that_overloads_a_method_of_the_class_is_exposed()
+    {
+        var run = GeneratorRun.For(Shop.EngineImports, """
+            namespace Shop
+            {
+                public class StockContext
+                {
+                    public int Put(string sku) => 1;
+                }
+            }
+            """, """
+            using Shop;
+
+            partial class Stock : Script<StockContext, int>
+            {
+                protected override int Run() => Put("A-1") + Put(2);
+
+                private int Put(int quantity) => quantity;
+            }
+            """);
+
+        run.AssertCompilesCleanly();
+    }
+
     private static Location ClassIdentifier(GeneratorRun run, string name) =>
         run.Input.SyntaxTrees.Last()
             .GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>()

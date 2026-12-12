@@ -65,6 +65,28 @@ public class IncrementalTests
     }
 
     [Fact]
+    public void A_second_run_after_an_edit_of_the_body_of_Run_reuses_the_outputs()
+    {
+        var first = GeneratorRun.For(Shop.EngineImports, Shop.Domain, Discount, OtherScriptClasses);
+        var script = first.Input.SyntaxTrees.ElementAt(2);
+        var edited = first.Input.ReplaceSyntaxTree(
+            script,
+            CSharpSyntaxTree.ParseText(
+                Discount.Replace("Order.Total * 0.10m", "Order.Total > 1000m ? Order.Total * 0.15m : 0m"),
+                GeneratorRun.ParseOptions,
+                script.FilePath));
+
+        var second = first.RunAgain(edited);
+
+        Assert.All(
+            ScriptClassOutputs(second),
+            output => Assert.Contains(output.Reason, new[] { IncrementalStepRunReason.Cached, IncrementalStepRunReason.Unchanged }));
+        Assert.All(SourceOutputs(second), output => Assert.Equal(IncrementalStepRunReason.Cached, output.Reason));
+        Assert.Equal(3, ScriptClassOutputs(second).Count);
+        Assert.Empty(second.CompilationProblems);
+    }
+
+    [Fact]
     public void A_second_run_after_a_change_of_the_context_generates_the_context_file_again()
     {
         var first = GeneratorRun.For(Shop.EngineImports, Shop.Domain, Discount);
