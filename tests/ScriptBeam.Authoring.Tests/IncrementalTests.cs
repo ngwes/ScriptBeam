@@ -19,7 +19,7 @@ public class IncrementalTests
         }
         """;
 
-    private const string NotScored = """
+    private const string OtherScriptClasses = """
         using Shop;
 
         partial class Pricing : Script<DiscountContext, decimal>
@@ -27,7 +27,7 @@ public class IncrementalTests
             protected override decimal Run() => 1m;
         }
 
-        class Discount2 : Script<DiscountContext, decimal>
+        class Checkout : Script<DiscountContext, decimal>
         {
             protected override decimal Run() => 0m;
         }
@@ -36,7 +36,7 @@ public class IncrementalTests
     [Fact]
     public void A_second_run_on_the_same_compilation_reuses_every_output()
     {
-        var first = GeneratorRun.For(Shop.EngineImports, Shop.Domain, Discount, NotScored);
+        var first = GeneratorRun.For(Shop.EngineImports, Shop.Domain, Discount, OtherScriptClasses);
 
         var second = first.RunAgain(first.Input);
 
@@ -48,7 +48,7 @@ public class IncrementalTests
     [Fact]
     public void A_second_run_after_an_unrelated_edit_reuses_the_outputs_of_the_script_classes()
     {
-        var first = GeneratorRun.For(Shop.EngineImports, Shop.Domain, Discount, NotScored);
+        var first = GeneratorRun.For(Shop.EngineImports, Shop.Domain, Discount, OtherScriptClasses);
         var edited = first.Input.AddSyntaxTrees(
             CSharpSyntaxTree.ParseText("namespace Shop { public class Coupon { public string Code { get; init; } = \"\"; } }", GeneratorRun.ParseOptions, "Coupon.cs"));
 
@@ -85,7 +85,7 @@ public class IncrementalTests
     [Fact]
     public void The_pipeline_carries_no_symbols_syntax_or_compilations()
     {
-        var run = GeneratorRun.For(Shop.EngineImports, Shop.Domain, Discount, NotScored);
+        var run = GeneratorRun.For(Shop.EngineImports, Shop.Domain, Discount, OtherScriptClasses);
 
         foreach (var step in run.Result.TrackedSteps[ScriptAuthoringGenerator.ScriptClassesStep])
         {
