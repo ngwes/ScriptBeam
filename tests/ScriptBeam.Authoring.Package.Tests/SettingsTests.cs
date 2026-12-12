@@ -204,19 +204,21 @@ public class SettingsTests
     [Fact]
     public void A_project_with_several_target_frameworks_is_refused()
     {
+        // Two names of .NET 10, so that both builds compile with what the SDK installs, without a download.
         using var solution = new TestSolution();
         solution.Write("Shop.Scripts/Shop.Scripts.csproj", $"""
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
-                <TargetFrameworks>net10.0;netstandard2.1</TargetFrameworks>
-                <LangVersion>latest</LangVersion>
+                <TargetFrameworks>net10.0;netcoreapp10.0</TargetFrameworks>
                 <ScriptBeamOutputFolder>{TestSolution.DefaultOutputSetting}</ScriptBeamOutputFolder>
               </PropertyGroup>
               <ItemGroup>
                 <PackageReference Include="{PackageFeed.AuthoringId}" Version="{PackageFeed.Instance.Version}" PrivateAssets="all" />
+                <ProjectReference Include="..\Shop\Shop.csproj" />
               </ItemGroup>
             </Project>
             """);
+        solution.WriteScript("Discount.cs", ShopSources.Discount);
 
         var build = solution.Build("-v:normal");
 
