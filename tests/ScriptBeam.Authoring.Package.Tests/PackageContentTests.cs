@@ -1,0 +1,149 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using ScriptBeam.Authoring.Package.Tests.Fixtures;
+
+namespace ScriptBeam.Authoring.Package.Tests;
+
+[Trait("Category", "Package")]
+public partial class PackageContentTests
+{
+    private const string Tool = "tools/net10.0/any/";
+
+    [Fact]
+    public void The_authoring_package_holds_the_generator_the_tool_and_the_build_files()
+    {
+        var entries = WithoutCoreProperties(PackageFeed.Entries(PackageFeed.Instance.AuthoringPackage));
+
+        Assert.Equal(
+            [
+                "NOTICE",
+                "README.md",
+                "ScriptBeam.Authoring.nuspec",
+                "[Content_Types].xml",
+                "_rels/.rels",
+                "analyzers/dotnet/cs/ScriptBeam.Authoring.dll",
+                "build/ScriptBeam.Authoring.props",
+                "build/ScriptBeam.Authoring.targets",
+                "package/services/metadata/core-properties/*.psmdcp",
+                Tool + "Microsoft.CodeAnalysis.CSharp.dll",
+                Tool + "Microsoft.CodeAnalysis.dll",
+                Tool + "Microsoft.Extensions.Caching.Abstractions.dll",
+                Tool + "Microsoft.Extensions.Primitives.dll",
+                Tool + "ScriptBeam.Authoring.Tool.deps.json",
+                Tool + "ScriptBeam.Authoring.Tool.dll",
+                Tool + "ScriptBeam.Authoring.Tool.runtimeconfig.json",
+                Tool + "ScriptBeam.dll",
+            ],
+            entries);
+    }
+
+    [Fact]
+    public void The_tool_of_the_package_carries_english_resources_only()
+    {
+        var entries = PackageFeed.Entries(PackageFeed.Instance.AuthoringPackage);
+
+        Assert.DoesNotContain(entries, entry => entry.StartsWith(Tool, StringComparison.Ordinal) && entry[Tool.Length..].Contains('/'));
+        Assert.DoesNotContain(entries, entry => entry.EndsWith(".resources.dll", StringComparison.Ordinal));
+        var deps = Encoding.UTF8.GetString(PackageFeed.ReadEntry(PackageFeed.Instance.AuthoringPackage, Tool + "ScriptBeam.Authoring.Tool.deps.json"));
+        Assert.DoesNotContain("resources.dll", deps);
+    }
+
+    [Fact]
+    public void The_authoring_package_is_a_development_dependency_without_dependencies()
+    {
+        var feed = PackageFeed.Instance;
+        var nuspec = PackageFeed.ReadNuspec(feed.AuthoringPackage);
+
+        Assert.Equal(PackageFeed.AuthoringId, Nuspec.Metadata(nuspec, "id"));
+        Assert.Equal("true", Nuspec.Metadata(nuspec, "developmentDependency"));
+        Assert.Null(Nuspec.Metadata(nuspec, "dependencies"));
+        Assert.Equal("README.md", Nuspec.Metadata(nuspec, "readme"));
+        Assert.Equal("Apache-2.0", Nuspec.Metadata(nuspec, "license"));
+        Assert.False(string.IsNullOrWhiteSpace(Nuspec.Metadata(nuspec, "description")));
+    }
+
+    [Fact]
+    public void Both_packages_have_the_same_version_and_the_same_metadata()
+    {
+        var feed = PackageFeed.Instance;
+        var authoring = PackageFeed.ReadNuspec(feed.AuthoringPackage);
+        var engine = PackageFeed.ReadNuspec(feed.EnginePackage);
+
+        foreach (var name in new[] { "version", "authors", "license", "readme", "projectUrl" })
+        {
+            Assert.Equal(Nuspec.Metadata(engine, name), Nuspec.Metadata(authoring, name));
+        }
+
+        Assert.Equal(Repository(engine), Repository(authoring));
+        Assert.Equal(feed.Version, Nuspec.Metadata(engine, "version"));
+    }
+
+    [Fact]
+    public void The_authoring_package_carries_the_readme_and_the_notice_of_the_repository()
+    {
+        var package = PackageFeed.Instance.AuthoringPackage;
+
+        Assert.Equal(File.ReadAllBytes(Path.Combine(Repo.Root, "README.md")), PackageFeed.ReadEntry(package, "README.md"));
+        Assert.Equal(File.ReadAllBytes(Path.Combine(Repo.Root, "NOTICE")), PackageFeed.ReadEntry(package, "NOTICE"));
+    }
+
+    [Fact]
+    public void The_engine_package_holds_exactly_the_engine()
+    {
+        var feed = PackageFeed.Instance;
+        var package = feed.EnginePackage;
+
+        Assert.Equal(
+            [
+                "NOTICE",
+                "README.md",
+                "ScriptBeam.nuspec",
+                "[Content_Types].xml",
+                "_rels/.rels",
+                "lib/net10.0/ScriptBeam.dll",
+                "lib/net10.0/ScriptBeam.xml",
+                "package/services/metadata/core-properties/*.psmdcp",
+            ],
+            WithoutCoreProperties(PackageFeed.Entries(package)));
+
+        var nuspec = PackageFeed.ReadNuspec(package);
+        Assert.Equal(PackageFeed.EngineId, Nuspec.Metadata(nuspec, "id"));
+        Assert.Null(Nuspec.Metadata(nuspec, "developmentDependency"));
+        var groups = Nuspec.MetadataElement(nuspec).Elements().Single(element => element.Name.LocalName == "dependencies").Elements().ToList();
+        var group = Assert.Single(groups);
+        Assert.Equal("net10.0", group.Attribute("targetFramework")?.Value);
+        Assert.Equal(
+            ["Microsoft.CodeAnalysis.CSharp 5.12.0", "Microsoft.Extensions.Caching.Abstractions 10.0.15"],
+            group.Elements().Select(dependency => $"{dependency.Attribute("id")?.Value} {dependency.Attribute("version")?.Value}").Order(StringComparer.Ordinal));
+        Assert.Equal(File.ReadAllBytes(Path.Combine(Repo.Root, "README.md")), PackageFeed.ReadEntry(package, "README.md"));
+    }
+
+    [Fact]
+    public void No_assembly_built_by_the_repository_carries_the_path_of_the_repository()
+    {
+        // The packages are packed in Release, where paths under the repository are mapped.
+        var feed = PackageFeed.Instance;
+        var root = Encoding.UTF8.GetBytes(Path.TrimEndingDirectorySeparator(Repo.Root));
+        var assemblies = new[]
+        {
+            (feed.AuthoringPackage, "analyzers/dotnet/cs/ScriptBeam.Authoring.dll"),
+            (feed.AuthoringPackage, Tool + "ScriptBeam.Authoring.Tool.dll"),
+            (feed.AuthoringPackage, Tool + "ScriptBeam.dll"),
+            (feed.EnginePackage, "lib/net10.0/ScriptBeam.dll"),
+        };
+
+        foreach (var (package, entry) in assemblies)
+        {
+            Assert.True(PackageFeed.ReadEntry(package, entry).AsSpan().IndexOf(root) < 0, $"{entry} contains '{Repo.Root}'.");
+        }
+    }
+
+    private static string? Repository(System.Xml.Linq.XDocument nuspec) =>
+        Nuspec.MetadataElement(nuspec).Elements().SingleOrDefault(element => element.Name.LocalName == "repository")?.Attribute("url")?.Value;
+
+    private static string[] WithoutCoreProperties(string[] entries) =>
+        entries.Select(entry => CoreProperties().Replace(entry, "$1*.psmdcp")).ToArray();
+
+    [GeneratedRegex(@"^(package/services/metadata/core-properties/)[^/]+\.psmdcp$")]
+    private static partial Regex CoreProperties();
+}
