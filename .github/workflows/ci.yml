@@ -22,7 +22,13 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
-      - run: dotnet test ScriptBeam.slnx -c Release
+      # The Redis tests start a Linux container, which the Windows runners cannot run.
+      - name: Test
+        if: runner.os == 'Linux'
+        run: dotnet test ScriptBeam.slnx -c Release
+      - name: Test, without the Redis tests
+        if: runner.os == 'Windows'
+        run: dotnet test ScriptBeam.slnx -c Release --filter "Category!=Redis"
       - name: Pack, and check that the packed assembly carries no path of the runner
         if: runner.os == 'Linux'
         shell: bash
