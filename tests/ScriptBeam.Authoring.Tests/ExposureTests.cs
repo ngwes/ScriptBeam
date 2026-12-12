@@ -2,7 +2,8 @@ using ScriptBeam.Authoring.Tests.Fixtures;
 
 namespace ScriptBeam.Authoring.Tests;
 
-// What a script cannot use by name is not given to the script class either.
+// What a script cannot use by name (members that are not public, indexers, operators, conversions, constructors) is not
+// given to the script class either. Events are: a script subscribes to them by name.
 public class ExposureTests
 {
     private const string Context = """
@@ -47,14 +48,16 @@ public class ExposureTests
         """;
 
     [Fact]
-    public void Only_public_properties_fields_and_methods_become_stubs()
+    public void Only_public_properties_fields_events_and_methods_become_stubs()
     {
         var run = Use("Order.Total");
 
         run.AssertCompilesCleanly();
         var source = run.Source("Pricing.Context.g.cs");
         var stubs = source.Split('\n').Select(line => line.Trim()).Where(line => line.StartsWith("private", StringComparison.Ordinal));
-        Assert.Equal(["private global::Shop.Order Order { get => throw null!; }"], stubs);
+        Assert.Equal(
+            ["private global::Shop.Order Order { get => throw null!; }", "private event global::System.EventHandler? OrderChanged { add { } remove { } }"],
+            stubs);
     }
 
     [Theory]
@@ -66,25 +69,6 @@ public class ExposureTests
     public void A_member_that_is_not_public_cannot_be_used_by_name(string member)
     {
         var run = Use(member);
-
-        Assert.Equal(["CS0103"], run.ErrorIds);
-    }
-
-    [Fact]
-    public void An_event_cannot_be_used_by_name()
-    {
-        var run = GeneratorRun.For(Shop.EngineImports, Shop.Domain, Context, """
-            using Shop;
-
-            partial class Pricing : Script<ShopContext, decimal>
-            {
-                protected override decimal Run()
-                {
-                    OrderChanged += (_, _) => { };
-                    return 0m;
-                }
-            }
-            """);
 
         Assert.Equal(["CS0103"], run.ErrorIds);
     }

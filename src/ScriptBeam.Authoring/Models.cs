@@ -10,10 +10,10 @@ namespace ScriptBeam.Authoring;
 /// It holds no symbols and no syntax, only values compared by content, so that an unchanged script class is not
 /// generated again and no compilation is kept alive by the generator's cache.
 /// </remarks>
-/// <param name="HintName">The hint name of the generated file.</param>
+/// <param name="FullName">The name of the class with its namespaces, from which the hint name of its file is made.</param>
 /// <param name="Source">The text of the generated file, or <see langword="null"/> when nothing is generated.</param>
 /// <param name="Diagnostics">The diagnostics to report.</param>
-internal sealed record ScriptClass(string HintName, string? Source, EquatableArray<DiagnosticInfo> Diagnostics);
+internal sealed record ScriptClass(string FullName, string? Source, EquatableArray<DiagnosticInfo> Diagnostics);
 
 /// <summary>A diagnostic, as values that can be compared and cached.</summary>
 /// <param name="Descriptor">What is reported.</param>

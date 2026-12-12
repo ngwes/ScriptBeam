@@ -11,8 +11,22 @@ namespace ScriptBeam.Authoring;
 /// </summary>
 internal static class ScriptClassReader
 {
-    /// <summary>Whether a node can be the declaration of a script class, judged on syntax alone.</summary>
-    public static bool CanBeScriptClass(SyntaxNode node) => node is ClassDeclarationSyntax { BaseList: not null };
+    /// <summary>
+    /// Whether a node can be the declaration of a script class, judged on syntax alone: its first base type is a generic
+    /// name <c>Script</c> or <c>AsyncScript</c> with two type arguments, written plain, qualified or alias-qualified.
+    /// </summary>
+    public static bool CanBeScriptClass(SyntaxNode node) =>
+        node is ClassDeclarationSyntax { BaseList.Types: { Count: > 0 } types } &&
+        types[0].Type switch
+        {
+            GenericNameSyntax name => IsScriptBaseName(name),
+            QualifiedNameSyntax { Right: GenericNameSyntax name } => IsScriptBaseName(name),
+            AliasQualifiedNameSyntax { Name: GenericNameSyntax name } => IsScriptBaseName(name),
+            _ => false,
+        };
+
+    private static bool IsScriptBaseName(GenericNameSyntax name) =>
+        name.Identifier.ValueText is "Script" or "AsyncScript" && name.TypeArgumentList.Arguments.Count == 2;
 
     /// <summary>
     /// What is generated for the class declared by the node, or <see langword="null"/> when the class is not a script
@@ -30,7 +44,7 @@ internal static class ScriptClassReader
         }
 
         var identifier = LocationInfo.From(declaration.Identifier.GetLocation());
-        var hintName = HintName(type);
+        var fullName = FullName(type);
 
         if (!declaration.Modifiers.Any(SyntaxKind.PartialKeyword) ||
             declaration.Modifiers.Any(SyntaxKind.FileKeyword) ||
@@ -38,7 +52,7 @@ internal static class ScriptClassReader
             type.IsGenericType)
         {
             var problem = new DiagnosticInfo(Descriptors.MustBeTopLevelPartial, identifier, Arguments(type.Name));
-            return new ScriptClass(hintName, Source: null, new EquatableArray<DiagnosticInfo>(ImmutableArray.Create(problem)));
+            return new ScriptClass(fullName, Source: null, new EquatableArray<DiagnosticInfo>(ImmutableArray.Create(problem)));
         }
 
         var contextType = baseType.TypeArguments[0];
@@ -70,7 +84,7 @@ internal static class ScriptClassReader
             members.Add(member);
         }
 
-        return new ScriptClass(hintName, Source(type, contextType, members), new EquatableArray<DiagnosticInfo>(problems.ToImmutable()));
+        return new ScriptClass(fullName, Source(type, contextType, members), new EquatableArray<DiagnosticInfo>(problems.ToImmutable()));
     }
 
     /// <summary>Whether a type is one of the two base classes that the generator adds to this compilation.</summary>
@@ -80,13 +94,13 @@ internal static class ScriptClassReader
 
     /// <summary>
     /// Whether the declaration is the one that describes its class: a class split over several declarations is described
-    /// once, from the first one with a base list.
+    /// once, from the first one that names a base class.
     /// </summary>
     private static bool DescribesClass(ClassDeclarationSyntax declaration, INamedTypeSymbol type, CancellationToken cancellation)
     {
         foreach (var reference in type.DeclaringSyntaxReferences)
         {
-            if (reference.GetSyntax(cancellation) is ClassDeclarationSyntax { BaseList: not null } candidate)
+            if (reference.GetSyntax(cancellation) is ClassDeclarationSyntax candidate && CanBeScriptClass(candidate))
             {
                 return candidate.SyntaxTree == declaration.SyntaxTree && candidate.Span == declaration.Span;
             }
@@ -105,7 +119,8 @@ internal static class ScriptClassReader
             own.Name == member.Name &&
             (!member.IsMethod || own is not IMethodSymbol method || ContextMembers.SignatureOf(method) == member.Signature));
 
-    private static string HintName(INamedTypeSymbol type)
+    /// <summary>The name of the class with its namespaces, from which the hint name of its file is made.</summary>
+    private static string FullName(INamedTypeSymbol type)
     {
         var name = new StringBuilder();
         foreach (var part in NamespacesOf(type))
@@ -113,7 +128,7 @@ internal static class ScriptClassReader
             name.Append(part.Name).Append('.');
         }
 
-        return name.Append(type.Name).Append(".Context.g.cs").ToString();
+        return name.Append(type.Name).ToString();
     }
 
     private static string Source(INamedTypeSymbol type, ITypeSymbol contextType, List<ContextMember> members)
@@ -137,14 +152,9 @@ internal static class ScriptClassReader
         source.Append(indent).Append("// so that the code in Run can use them by name as the script will. They are never executed.\n");
         source.Append(indent).Append("partial class ").Append(ContextMembers.Escape(type.Name)).Append('\n');
         source.Append(indent).Append("{\n");
-        foreach (var member in members)
+        foreach (var line in members.SelectMany(member => member.Stub.Split('\n')))
         {
-            if (member.DocumentationReference is { } reference)
-            {
-                source.Append(indent).Append("    /// <inheritdoc cref=\"").Append(reference).Append("\"/>\n");
-            }
-
-            source.Append(indent).Append("    ").Append(member.Stub).Append('\n');
+            source.Append(indent).Append("    ").Append(line).Append('\n');
         }
 
         source.Append(indent).Append("}\n");

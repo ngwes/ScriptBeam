@@ -2,6 +2,8 @@ using ScriptBeam.Authoring.Tests.Fixtures;
 
 namespace ScriptBeam.Authoring.Tests;
 
+// A property of the context can be assigned in Run exactly when it can be assigned in a script. Fields and constants
+// are covered with the other member kinds in ScriptParityTests.
 public class SetterTests
 {
     private const string Context = """
@@ -9,14 +11,6 @@ public class SetterTests
         {
             public class CartContext
             {
-                public const int MaxLines = 100;
-
-                public static readonly string DefaultCurrency = "EUR";
-
-                public decimal Budget;
-
-                public readonly decimal Ceiling = 500m;
-
                 public decimal Total { get; set; }
 
                 public string Coupon { get; init; } = "";
@@ -35,42 +29,43 @@ public class SetterTests
         """;
 
     [Theory]
-    [InlineData("Budget")]
     [InlineData("Total")]
     [InlineData("Limit")]
-    public void A_publicly_settable_member_can_be_assigned(string member)
+    public void A_publicly_settable_property_can_be_assigned(string member)
     {
-        var run = Assign(member, "1");
+        var both = ScriptAndClass.Compile(Context, "Shop.CartContext", typeof(int), $"{member} = 1; return 0;");
 
-        run.AssertCompilesCleanly();
+        both.AssertBothCompile();
     }
 
     [Theory]
-    [InlineData("MaxLines", "1")]
-    [InlineData("DefaultCurrency", "\"USD\"")]
-    [InlineData("Ceiling", "1")]
     [InlineData("Coupon", "\"SPRING\"")]
     [InlineData("Lines", "1")]
     [InlineData("Attempts", "1")]
     [InlineData("Visits", "1")]
     [InlineData("Rate", "1")]
-    public void A_member_that_cannot_be_publicly_set_cannot_be_assigned(string member, string value)
+    public void A_property_that_cannot_be_publicly_set_cannot_be_assigned(string member, string value)
     {
-        var run = Assign(member, value);
+        var both = ScriptAndClass.Compile(Context, "Shop.CartContext", typeof(int), $"{member} = {value}; return 0;");
 
-        Assert.Equal(["CS0200"], run.ErrorIds);
+        both.AssertBothFail();
+        Assert.Equal(["CS0200"], both.ClassErrors);
     }
 
     [Fact]
-    public void Only_publicly_settable_members_get_a_setter()
+    public void A_property_without_a_public_getter_cannot_be_read()
     {
-        var run = Assign("Total", "1");
-        var source = run.Source("Cart.Context.g.cs");
+        var both = ScriptAndClass.Compile(Context, "Shop.CartContext", typeof(int), "return (int)Limit;");
 
-        Assert.Contains("private static int MaxLines { get => throw null!; }", source);
-        Assert.Contains("private static string DefaultCurrency { get => throw null!; }", source);
-        Assert.Contains("private decimal Budget { get => throw null!; set { } }", source);
-        Assert.Contains("private decimal Ceiling { get => throw null!; }", source);
+        both.AssertBothFailWithSameErrors();
+    }
+
+    [Fact]
+    public void Only_publicly_settable_properties_get_a_setter()
+    {
+        var both = ScriptAndClass.Compile(Context, "Shop.CartContext", typeof(int), "return 0;");
+        var source = both.GeneratedSource;
+
         Assert.Contains("private decimal Total { get => throw null!; set { } }", source);
         Assert.Contains("private string Coupon { get => throw null!; }", source);
         Assert.Contains("private int Lines { get => throw null!; }", source);
@@ -79,33 +74,4 @@ public class SetterTests
         Assert.Contains("private decimal Limit { set { } }", source);
         Assert.Contains("private decimal Rate { get => throw null!; }", source);
     }
-
-    [Fact]
-    public void A_member_without_a_public_getter_cannot_be_read()
-    {
-        var run = GeneratorRun.For(Shop.EngineImports, Context, """
-            using Shop;
-
-            partial class Cart : Script<CartContext, decimal>
-            {
-                protected override decimal Run() => Limit;
-            }
-            """);
-
-        Assert.Equal(["CS0154"], run.ErrorIds);
-    }
-
-    private static GeneratorRun Assign(string member, string value) =>
-        GeneratorRun.For(Shop.EngineImports, Context, $$"""
-            using Shop;
-
-            partial class Cart : Script<CartContext, decimal>
-            {
-                protected override decimal Run()
-                {
-                    {{member}} = {{value}};
-                    return 0m;
-                }
-            }
-            """);
 }

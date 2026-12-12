@@ -15,9 +15,18 @@ namespace ScriptBeam.Authoring;
 /// </para>
 /// <para>
 /// A script uses the public members of its context by bare name. For the code in <c>Run</c> to do the same, the
-/// generator gives every script class a private member for each public member of <c>TContext</c>, with the same name
-/// and type. They are never executed: they exist so that names bind, complete and show their type in the IDE. Being
-/// members of the class, they win over imported types of the same name, exactly as context members do in a script.
+/// generator gives every script class a private stub for each public property, field, constant, event and ordinary
+/// method of <c>TContext</c> (with its base types, or its base interfaces when it is an interface), of the same kind,
+/// name and type. The stubs are never executed: they exist so that names bind, complete and show their type in the
+/// IDE. Being members of the class, they win over imported types of the same name, exactly as context members do in a
+/// script.
+/// </para>
+/// <para>
+/// Not exposed, as a script cannot use them by name either: indexers, operators, conversions, constructors, members
+/// that are not public, and static abstract or static virtual interface members. Also left out: overrides of the
+/// members of <see cref="object"/>, and members whose signature uses a pointer, a type that cannot be resolved, or a
+/// type that is obsolete as an error. A context member whose name the script class already uses is reported with
+/// <c>SBA002</c> and left out.
 /// </para>
 /// </remarks>
 [Generator(LanguageNames.CSharp)]
@@ -40,17 +49,30 @@ public sealed class ScriptAuthoringGenerator : IIncrementalGenerator
             .Select(static (scriptClass, _) => scriptClass!)
             .WithTrackingName(ScriptClassesStep);
 
-        context.RegisterSourceOutput(scriptClasses, static (output, scriptClass) =>
+        // Collected, because the hint names of all the files must be unique without regard to case.
+        context.RegisterSourceOutput(scriptClasses.Collect(), static (output, classes) =>
         {
-            foreach (var diagnostic in scriptClass.Diagnostics)
+            foreach (var diagnostic in classes.SelectMany(scriptClass => scriptClass.Diagnostics))
             {
                 output.ReportDiagnostic(diagnostic.ToDiagnostic());
             }
 
-            if (scriptClass.Source is not null)
+            foreach (var (scriptClass, hintName) in WithHintNames(classes.Where(scriptClass => scriptClass.Source is not null)))
             {
-                output.AddSource(scriptClass.HintName, SourceText.From(scriptClass.Source, Encoding.UTF8));
+                output.AddSource(hintName, SourceText.From(scriptClass.Source!, Encoding.UTF8));
             }
         });
     }
+
+    /// <summary>
+    /// The hint name of the context file of each class: <c>&lt;Namespace&gt;.&lt;Class&gt;.Context.g.cs</c>. Classes whose
+    /// names differ only in case are numbered from the second one in ordinal order, so that the names are unique without
+    /// regard to case and do not depend on the order of the files.
+    /// </summary>
+    internal static IEnumerable<(ScriptClass ScriptClass, string HintName)> WithHintNames(IEnumerable<ScriptClass> classes) =>
+        classes
+            .GroupBy(scriptClass => scriptClass.FullName, StringComparer.OrdinalIgnoreCase)
+            .SelectMany(group => group
+                .OrderBy(scriptClass => scriptClass.FullName, StringComparer.Ordinal)
+                .Select((scriptClass, index) => (scriptClass, scriptClass.FullName + (index == 0 ? "" : "." + (index + 1)) + ".Context.g.cs")));
 }

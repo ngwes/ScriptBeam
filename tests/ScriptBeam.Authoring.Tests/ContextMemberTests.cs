@@ -80,7 +80,8 @@ public class ContextMemberTests
 
         run.AssertCompilesCleanly();
         var source = run.Source("Vat.Context.g.cs");
-        Assert.Contains("private static int MaxLines { get => throw null!; }", source);
+        Assert.Contains("private const int MaxLines = 100;", source);
+        Assert.Contains("private static readonly string DefaultCurrency = default!;", source);
         Assert.Contains("private static decimal VatRate { get => throw null!; set { } }", source);
         Assert.Contains("private static decimal Round(decimal amount) => throw null!;", source);
     }
