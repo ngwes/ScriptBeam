@@ -7,7 +7,7 @@ Use it when an application has to run small pieces of logic that are stored as t
 <!-- docs-site:skip-start -->
 Documentation site: <https://ngwes.github.io/ScriptBeam/>
 
-Contents: [How it works](#how-it-works) · [Install](#install) · [Quick start](#quick-start) · [Writing scripts](#writing-scripts) · [The context object](#the-context-object) · [Caching](#caching) · [Memory and lifetime](#memory-and-lifetime) · [Errors](#errors) · [Cancellation](#cancellation) · [Debug information](#debug-information) · [References and imports](#references-and-imports) · [Security](#security) · [Limitations](#limitations) · [Agent skills](#agent-skills) · [License](#license)
+Contents: [How it works](#how-it-works) · [Install](#install) · [Quick start](#quick-start) · [Writing scripts](#writing-scripts) · [The context object](#the-context-object) · [Caching](#caching) · [Memory and lifetime](#memory-and-lifetime) · [Errors](#errors) · [Cancellation](#cancellation) · [Debug information](#debug-information) · [References and imports](#references-and-imports) · [Writing scripts as C# classes](#writing-scripts-as-c-classes) · [Security](#security) · [Limitations](#limitations) · [Agent skills](#agent-skills) · [License](#license)
 <!-- docs-site:skip-end -->
 
 ## How it works
@@ -32,6 +32,8 @@ dotnet add package ScriptBeam
 ```
 
 It depends on `Microsoft.CodeAnalysis.CSharp` (the C# compiler) and `Microsoft.Extensions.Caching.Abstractions` (for `IDistributedCache`). It does not depend on any particular cache backend.
+
+A second package, `ScriptBeam.Authoring`, is optional: it lets you write scripts as C# classes, with the help of an IDE, and checks every script when the project builds. It is a development dependency with no package dependencies of its own, it goes in a class library of its own, not in the application, and its version should be that of the `ScriptBeam` package the application runs; see [Writing scripts as C# classes](#writing-scripts-as-c-classes).
 
 ## Quick start
 
@@ -130,6 +132,8 @@ The rules:
 - **Namespaces.** `System`, `System.Collections.Generic`, `System.Linq` and `System.Threading.Tasks` are imported. A script can add its own `using` lines at the top, and the host can change the list for every script; see [References and imports](#references-and-imports).
 - **Not supported:** `#r` (error `CS7099`) and `#load` (error `CS8099`). A script reaches other assemblies only through the host's references.
 - **One script per call.** Nothing carries over from one call to the next: every call loads the code afresh, so whatever the script declares starts from scratch.
+
+Scripts can also be written as C# classes, with completion and errors in the IDE, and turned into `.csx` files checked at build time; see [Writing scripts as C# classes](#writing-scripts-as-c-classes).
 
 ### Results of your own types
 
@@ -527,6 +531,285 @@ Each referenced assembly must be a file on disk. An assembly loaded from memory,
 
 **Imports** are the namespaces every script can use without a `using` line. `ScriptEngineOptions.Imports` starts with `System`, `System.Collections.Generic`, `System.Linq` and `System.Threading.Tasks`; add to it or remove from it before constructing the engine, for example `Imports = { "System.Text", "Shop.Pricing" }`. A script can also start with its own `using` lines.
 
+## Writing scripts as C# classes
+
+A script is plain text, and the engine needs nothing else. In a loose `.csx` file, though, an IDE gives little help: no completion on the members of the context, and no errors until the script runs. The optional package `ScriptBeam.Authoring` lets you write each script as a small C# class in a class library of its own. The IDE treats that class as any other C# code, with completion, errors as you type, go to definition and refactoring. After every build of that project, the package turns each class into the `.csx` script the engine runs, and checks that the script compiles as the engine compiles it.
+
+**The class is never executed.** It exists to be edited and checked; only the generated script runs, in the engine, like any other script. The engine and the application do not change, and cannot tell whether a script was written as a class. Using the package is optional, script by script: a `.csx` file written by hand runs the same way.
+
+### Setting up
+
+Three projects take part:
+
+```text
+Shop.Contracts/          the context and result types; the application references this project
+Shop.Scripts/            the scripts, written as classes; nothing references this project
+  Shop.Scripts.csproj
+  Scripts/
+    QuickDiscount.cs
+    Orders/
+      Discount.cs
+Shop.App/                the application, which runs the scripts
+  scripts/               written by every build of Shop.Scripts
+    QuickDiscount.csx
+    Orders/
+      Discount.csx
+```
+
+The context types live in a project of their own, because two projects need them: the project of the scripts, to compile the classes, and the application, to run the scripts. Here `Shop.Contracts` holds the quick start's `DiscountContext`, `Order` and `Customer` in the namespace `Shop`, with the delegates `RateFor`, `IsBlockedAsync` and `Log` of [The context object](#the-context-object).
+
+The project of the scripts is a class library that references the package and the project of the context types, and names the folder for the generated scripts:
+
+<!-- example: package/project-file -->
+```xml
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ScriptBeamOutputFolder>..\Shop.App\scripts</ScriptBeamOutputFolder>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ScriptBeam.Authoring" Version="0.1.0" PrivateAssets="all" />
+    <ProjectReference Include="..\Shop.Contracts\Shop.Contracts.csproj" />
+  </ItemGroup>
+</Project>
+```
+
+- **The same version as the engine.** Use the version of `ScriptBeam.Authoring` that matches the version of the `ScriptBeam` package the application runs. The check is done with the engine inside the authoring package, so another version checks the scripts with another engine.
+- **A C# project.** The package works only in a C# project; in a project of another language, the build fails with an error that says so.
+- **The scripts** are the `.cs` files of the folder `Scripts` of the project, subfolders included. They are ordinary source files of the project and compile with it. Other `.cs` files of the project compile with it too, but are never turned into scripts.
+- **The generated scripts** go to `ScriptBeamOutputFolder`, here the folder `scripts` of the application, with the same subfolders. A relative path is relative to the folder of the project, and `\` and `/` both work on every operating system. The tool deletes the other `.csx` files under that folder, so it must be a folder of its own; see [What the build does](#what-the-build-does).
+- **One target framework.** The scripts are generated from one build of the project, so the project has a single `TargetFramework`; a project with several `TargetFrameworks` fails the build.
+- **No run-time dependency.** The base classes of the scripts are added to the project as source, so the compiled project references no ScriptBeam assembly, and `PrivateAssets="all"` keeps the package from flowing to projects that reference this one.
+- **Global usings.** The package adds a `global using` for `ScriptBeam.Authoring`, the namespace of the base classes, and, unless `ScriptBeamDefaultImports` is `false`, for the four namespaces the engine imports by default, so that the class sees the names the script sees. Leave `ImplicitUsings` off in this project (the `classlib` template turns it on). With it on, the project still builds, but the class can use namespaces such as `System.IO` that the script does not have, and the check then rejects a script that uses them.
+- **Dependencies beside the assembly.** The tool loads the compiled assembly of the project to read the context and result types, so the assemblies that these types depend on must be in its folder. The package sets `CopyLocalLockFileAssemblies` to `true` for that, unless the project sets it.
+- **Code analysis.** A script class is never instantiated, and it is not sealed, since it is partial and the package completes it. The package therefore adds `CA1812` and `CA1852`, the rules that report these two things, to `NoWarn` in the project of the scripts, so that a project with strict code analysis builds.
+
+The package works with `dotnet build` and with the builds of Visual Studio. Paths with spaces, `%`, `$`, quotes or characters outside ASCII work, for the folder of the project, the output folder and the references.
+
+Commit the `.csx` files with the `.cs` files. The `.csx` files are what the application runs: a review shows the exact text that will run, and the application builds without the project of the scripts. How the application reads them, from files next to it, from embedded resources or from a database, is up to it, as for any script.
+
+### The shape of a script
+
+A script class derives from one of two base classes, which the package adds to the project in the namespace `ScriptBeam.Authoring`:
+
+- `Script<TContext, TResult>`, whose `Run` method returns a `TResult`;
+- `AsyncScript<TContext, TResult>`, whose `Run` method returns a `Task<TResult>`. `Run` must be declared `async`, and can then use `await`.
+
+`TContext` and `TResult` are the context type and the result type, the two type arguments of `RunAsync`. The body of `Run` is the script. In it, the public members of the context are used by bare name, as in a script, because the package gives the class a member for each of them; see [What the class can use from the context](#what-the-class-can-use-from-the-context).
+
+One file holds one script class. The class is declared `partial`, outside any namespace, not nested in another type and not generic. It has no access modifier, or `internal`, because the base classes are internal. It holds only the `Run` method: helper code goes inside `Run`, as local functions. The `using` directives go at the top of the file.
+
+The file `Scripts/Orders/Discount.cs`:
+
+<!-- example: script-class -->
+```csharp
+using Shop;
+
+// Comments outside Run, like this one, do not reach the script.
+partial class Discount : AsyncScript<DiscountContext, decimal>
+{
+    protected override async Task<decimal> Run()
+    {
+        if (Order.Total <= 1000m)
+            return 0m;
+
+        // A blocked customer gets nothing.
+        if (await IsBlockedAsync(Customer.Id))
+        {
+            Log($"Customer {Customer.Id} is blocked");
+            return 0m;
+        }
+
+        return Math.Round(Order.Total * RateFor(Customer.Country), 2);
+    }
+}
+```
+
+The build writes `Orders/Discount.csx` in the output folder, exactly this:
+
+<!-- script: script-class-generated -->
+```csharp
+// <auto-generated> Generated from Orders/Discount.cs: edit that file, not this one. </auto-generated>
+using Shop;
+
+if (Order.Total <= 1000m)
+    return 0m;
+
+// A blocked customer gets nothing.
+if (await IsBlockedAsync(Customer.Id))
+{
+    Log($"Customer {Customer.Id} is blocked");
+    return 0m;
+}
+
+return Math.Round(Order.Total * RateFor(Customer.Country), 2);
+```
+
+With a rate of 0.10 for `"IT"`, it returns 120.00 for an order of 1200 from Italy, 0 for an order of 800, and 0 for a blocked customer, after logging `Customer c-42 is blocked` for the customer `c-42`.
+
+`Run` can also have an expression body. The quick start's script, written as a class in `Scripts/QuickDiscount.cs`:
+
+<!-- example: script-class-expression -->
+```csharp
+using Shop;
+
+partial class QuickDiscount : Script<DiscountContext, decimal>
+{
+    protected override decimal Run() =>
+        Order.Total > 1000m
+            ? Order.Total * 0.10m
+            : 0m;
+}
+```
+
+becomes `QuickDiscount.csx`:
+
+<!-- script: script-class-expression-generated -->
+```csharp
+// <auto-generated> Generated from QuickDiscount.cs: edit that file, not this one. </auto-generated>
+using Shop;
+
+return Order.Total > 1000m
+    ? Order.Total * 0.10m
+    : 0m;
+```
+
+### What the build does
+
+After the project of the scripts has compiled, the target `GenerateScriptBeamScripts`, which runs after `Build`, starts the tool `ScriptBeam.Authoring.Tool` on it. The tool reads every `.cs` file of the folder of the scripts, writes the script of each, and checks each script. A problem fails the build. The target runs on every build, and the tool writes only the files that changed; it does not run in the background builds that an IDE makes while you type.
+
+Each `.cs` file gives one `.csx` file, at the same relative path under the output folder: `Scripts/Orders/Discount.cs` gives `Orders/Discount.csx`. The file is read with the C# parser, not edited as text, and the script is made of:
+
+1. **A header line**, `// <auto-generated> Generated from Orders/Discount.cs: edit that file, not this one. </auto-generated>`, with the path of the `.cs` file relative to the folder of the scripts.
+2. **The `using` directives of the file**, one per line, in their order, without duplicates and without `using ScriptBeam.Authoring;`, which only the class needs. Aliases and `using static` are kept; a `global using` becomes a plain `using`, the only kind a script has. Then an empty line, when there was at least one. The global usings of the project, including those the package adds, do not reach the script: in the script, the engine's imports take their place.
+3. **The body of `Run`.** For a block body, the text between the braces, without the blank lines at both ends and without the indentation that all its lines share; comments and blank lines inside stay as written, and a line that begins inside a string literal spanning several lines is copied as it is, since its leading white space is part of the string. For an expression body, `return` and the expression, followed by `;`, with the following lines of the expression indented by four spaces; `=> throw ...;` becomes `throw ...;`. Comments around the expression are kept.
+
+Everything else in the file, such as the name of the class, its base class and the comments outside `Run`, does not reach the script. The script keeps the line endings of the `.cs` file and ends with a line break; it is written as UTF-8 without a byte order mark.
+
+**The check.** Each script is compiled with the engine's own compiler, as `RunAsync` would compile it, against its context and result types, which the tool reads from the compiled assembly of the project. It uses the engine's default imports and references, or those of the [settings](#settings), which must match how the application configures `ScriptEngineOptions`.
+
+**Errors point at the `.cs` file.** Every problem is one line in the format of the compiler, so the build shows it as an error at that place of the `.cs` file:
+
+```text
+<path of the .cs file>(<line>,<column>): error <code>: <message>
+```
+
+A compile error of the script is reported at the line and column of the `.cs` file it comes from, with its compiler code, and its message ends with `[the generated script does not compile: <path of the .csx file>, line <line>]`, naming the place in the script. The messages of the check are always in English. An error on a line of the script that does not come from the `.cs` file, such as the header, is reported at the name of the class. The codes of the tool are in [Rules and error codes](#rules-and-error-codes).
+
+After the tool's own error lines, the build adds one error that sums up the failure: `ScriptBeam.Authoring could not generate the scripts: <reason>`, where the reason is the last line of the tool, or, for arguments the tool refused, such as an output folder of the wrong kind, its message. The package also fails the build, before the tool runs, when the project is not a C# project, when `ScriptBeamOutputFolder` is not set, when the folder of the script classes does not exist, and when the project has several target frameworks; each of these errors names what to change.
+
+**All or nothing.** When any script has a problem, nothing is written and nothing is deleted: the output folder stays as it was, and the last line of the output says how many scripts failed. When every script is good, the `.csx` files under the output folder become exactly the scripts of this run:
+
+- A script is written only when its text differs from the file already there.
+- Every other `.csx` file under the output folder is deleted, whoever wrote it, and the folders that this leaves empty are removed, up to but not including the output folder.
+- Files that are not `.csx` files are never touched. Links (symbolic links, junctions) are never followed, written through or removed.
+- The update itself is all or nothing too: the tool checks that every file it must replace or delete can be written, writes the new scripts beside their targets, then puts them in place. When a step fails, it puts back what it had changed. A run that was stopped can leave files named `name.csx.<32 hexadecimal digits>.tmp` or `.bak`; the next run that gets to write removes them.
+
+Because it deletes the `.csx` files it does not generate, **the output folder must be a folder of its own**. The tool refuses, as an output folder, a path that is a file; the root of a drive or file system; the folder of the scripts, a folder inside it or a folder that contains it, with links resolved; and a folder that holds, anywhere under it, a `.git` folder or file, a solution file (`.sln`, `.slnx`) or a project file (an extension ending in `proj`).
+
+### Settings
+
+The project of the scripts sets these MSBuild properties and items. A relative path is relative to the folder of the project, and `\` and `/` both work on every operating system. The values of the two folders are trimmed, so a value made only of white space counts as not set.
+
+| Setting | Kind | Default | Meaning |
+|---|---|---|---|
+| `ScriptBeamOutputFolder` | property | none: required | The folder of the `.csx` files. When it is not set, the build fails with an error that names the property, and the tool does not run. Not needed when `ScriptBeamGenerateScripts` is `false`. |
+| `ScriptBeamScriptsFolder` | property | `Scripts` | The folder of the `.cs` files, subfolders included. When it does not exist, the build fails with an error that names the property. |
+| `ScriptBeamGenerateScripts` | property | `true` | `false` turns the generation and the check off. |
+| `ScriptBeamDefaultImports` | property | `true` | `false` checks the scripts without the engine's default imports, for an application that removes them from `ScriptEngineOptions.Imports`. The project then gets no `global using` for those four namespaces either; the one for `ScriptBeam.Authoring` is always added. |
+| `ScriptBeamImport` | item | none | The name of a namespace that the application adds to `ScriptEngineOptions.Imports`. It also becomes a `global using` of the project, so that the class sees it as the script does. It counts wherever it is declared, including in `Directory.Build.targets`. |
+| `ScriptBeamReference` | item | none | The path of an assembly file that the application adds to `ScriptEngineOptions.References`. |
+
+For an application that configures its engine with `Imports = { "Shop.Pricing" }` and references the assembly `Shop.Pricing`, a dependency of the context types that the build copies beside the assembly of the scripts:
+
+```xml
+<ItemGroup>
+  <ScriptBeamImport Include="Shop.Pricing" />
+  <ScriptBeamReference Include="$(OutDir)Shop.Pricing.dll" />
+</ItemGroup>
+```
+
+### Rules and error codes
+
+The `SBA` codes come from the source generator: the IDE shows them as you type, and the build reports them when it compiles the project. The `SBT` codes come from the tool, which runs after the project has compiled, so they appear in the build, not as you type.
+
+| Code | When | What to do |
+|---|---|---|
+| `SBA001` | Error. The script class is not `partial`, is declared `file`, is nested in another type, or is generic. The members of the context cannot be added to it. | Declare it `partial class Name : Script<TContext, TResult>` (or `AsyncScript`), at the top level of the file, without type parameters. |
+| `SBA002` | Warning. A member of the context has the name of the class itself, or of a member of the class or of its base class, such as `Run` (for a method, the same name and parameter types). That member is left out of the class, so the class cannot use it by name. | Rename the class, or the member of the context. |
+| `SBT001` | The file declares no script class: no class whose first base type is `Script` or `AsyncScript` with two type arguments. Reported at line 1. | Every `.cs` file of the folder of the scripts is a script. Move other code out of the folder, or derive the class from one of the two base classes. |
+| `SBT002` | The file declares more than one script class. Reported on each class after the first. | One script per file: move the class to a file of its own. |
+| `SBT003` | The script class is nested in another type, or generic. | Declare it at the top level of the file, without type parameters. |
+| `SBT004` | The class has a member other than one `Run` method without parameters: a field, a property, another method, a nested type. Reported on each. | Put helper code inside `Run`, as local functions. Other members have no equivalent in the script. |
+| `SBT005` | The class has no `Run` method with a body. | Write `Run`, with a body. |
+| `SBT006` | `Run` uses `this` or `base`. Reported on each use. | Use the members of the context by name: a script has no `this` that means the class. |
+| `SBT007` | The class is not in the compiled assembly of the project as a script class, for example because the assembly is older than the file; or its context and result types cannot be loaded because an assembly that the project depends on is missing. | Build the project, then run the tool again. Keep the dependencies of the assembly in its folder. |
+| `SBT008` | The context type or the result type is not visible outside its assembly, so the engine would refuse the script. | Make it, and the types it is built from, public. |
+| `SBT009` | The file contains `#define`, `#undef`, `#if`, `#elif`, `#else` or `#endif`. A script is compiled without the conditional compilation symbols of the project, so it could mean something other than the class. | Remove the directive. |
+| `SBT010` | The script class is declared in a namespace. A script has no namespace, so a name could mean something else in it. | Declare the class outside any namespace, with the `using` directives at the top of the file. |
+| `SBT011` | The file is not valid UTF-8. | Save it as UTF-8. |
+| `SBT012` | `Run` of an `AsyncScript` is not `async`. The body of a script returns the result, not a task. | Declare `Run` `async` and `await` the tasks. |
+| `SBT013` | The assembly of the project declares a type outside any namespace that is not a script class, and the engine does not reference that assembly. In a class, such a type is in scope and wins over a type of the same name from a `using`; in the script it does not exist, so the same name could mean another type. Reported on a line that starts with the path of the assembly. | Move the type to an assembly that the engine references, such as the project of the context types. |
+| a `CS` code | The `.cs` file has a syntax error, or the generated script does not compile. | Fix the code at the place reported. A script that does not compile while its class does usually uses something the script does not have; see [Limits](#limits). |
+
+A file that cannot be read or written is reported as `<path>: error: <message>`, without a code.
+
+### What the class can use from the context
+
+For each public member of the context type, the package adds to the class a private member of the same kind, name and type: a property for a property, a field for a field, a constant with its value for a constant, an event for an event, and a method with the same signature for a method, with its type parameters, constraints, `ref`, `out`, `in` and `params` parameters and default values. Static members and the members inherited from base classes are included; when the context type is an interface, so are the members of the interfaces it extends. A property can be set in the class only when the context's property has a public setter that is not `init`.
+
+These members are never executed: they exist so that the names bind, the IDE completes them and shows the documentation of the context's member, and the compiler checks their use. Being members of the class, they win over a type of the same name, as context members do in a script: `Order.Total` is the total of the context's `Order`. The attributes that change how a use of a member compiles, such as those of nullable analysis, `Obsolete` and `Conditional`, are copied.
+
+Left out, because a script cannot use them by name either: indexers, operators, conversions, constructors, members that are not public, and static abstract or static virtual members of interfaces. Also left out: the overrides of the members of `object`, such as `ToString`, and members whose signature uses a pointer type, a type that cannot be resolved, or a type that is obsolete as an error.
+
+### Limits
+
+- **The script is compiled with the engine's options, not with those of the project of the scripts.** The engine compiles with nullable analysis off, without overflow checking, with the latest language version of the compiler it ships with, and ignores warnings. The class is compiled with the settings of its project. Where these options change whether code compiles, the check reports it. Where they change only what the code does, the check cannot see it: with `CheckForOverflowUnderflow` on in the project, the arithmetic of the class reads as checked, but the script runs unchecked, so write `checked(...)` in `Run` where it matters. Nullable warnings shown in the class do not exist in the script.
+- **The check uses the engine's default imports and references**, unless the [settings](#settings) say otherwise. They must match how the application configures `ScriptEngineOptions`: a script checked with an import that the application does not configure passes the check and then fails to compile in the application.
+- **The script class is outside any namespace**, and the project of the scripts should not declare other types outside a namespace (`SBT013`).
+- **No conditional compilation** in the files of the scripts (`SBT009`).
+- **The types of the project of the scripts are not visible to scripts.** The engine does not reference that project, so a helper class declared there compiles in the class and fails in the script. Put shared helpers in the project of the context types, or in an assembly that the application adds to `References`.
+- **No types of the script's own.** A script can declare classes, but C# has no local classes, so a script written as a class cannot.
+- **The tool runs on .NET 10.** It needs the .NET 10 runtime; only when that is missing does it run on a newer major version, and the scripts are then checked against that version of the framework.
+
+### Running the tool by hand
+
+Without the MSBuild integration, for example from a build script of your own, start `ScriptBeam.Authoring.Tool.dll` with `dotnet`. It is in the package, in the folder `tools/net10.0/any`, and it can be built from the folder `src/ScriptBeam.Authoring.Tool` of the repository.
+
+```shell
+dotnet path/to/ScriptBeam.Authoring.Tool.dll --input Shop.Scripts/Scripts --output Shop.App/scripts --assembly Shop.Scripts/bin/Debug/net10.0/Shop.Scripts.dll
+```
+
+`--assembly` is the compiled assembly of the project of the scripts, so build the project first. The assemblies it depends on must be in its folder. The package takes care of that; without it, for context types that depend on NuGet packages, set `CopyLocalLockFileAssemblies` to `true` in the project of the scripts yourself. The options:
+
+```text
+Usage: ScriptBeam.Authoring.Tool --input <folder> --output <folder> --assembly <path> [--import <namespace>]... [--reference <path>]... [--no-default-imports]
+  --input               folder with the scripts written as .cs files; subfolders included
+  --output              folder for the generated .csx files; the same subfolders are created in it, and every other
+                        .csx file under it is deleted, so it must be a folder of its own
+  --assembly            compiled assembly of the project the .cs files belong to
+  --import              namespace the engine imports in addition to its defaults; may be repeated
+  --reference           assembly the engine references; may be repeated
+  --no-default-imports  the engine imports only the --import namespaces, not its defaults
+  --help, -h, -?        shows this text
+```
+
+The problems go to standard output, one line each, in the format shown in [What the build does](#what-the-build-does), followed by a line for each script and a summary. For the two scripts of this section:
+
+```text
+Orders/Discount.cs -> Orders/Discount.csx (written)
+QuickDiscount.cs -> QuickDiscount.csx (written)
+2 script(s) generated and checked.
+```
+
+A script whose file is already up to date is listed as `(unchanged)`, and a `.csx` file deleted from the output folder as `<path> (removed: no .cs file generates it)`.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Every script was generated and checked, and the output folder updated; or the usage was asked for. |
+| 1 | A script has a problem, or the output folder could not be updated. The output folder is as it was; in the rare case where a change could not be undone, the last line says that the folder was only partly updated. |
+| 2 | The arguments are wrong: a missing or unknown option, a folder or file that does not exist, an output folder that the tool refuses, or an assembly that cannot be loaded. The message and the usage go to standard error, and nothing is read from the scripts or written. |
+
 ## Security
 
 **Scripts are trusted code.** There is no sandbox. A script runs inside your process, with its permissions, and can do anything C# can: read and write files, open network connections, use reflection to reach any loaded type, start threads, end the process. The set of references and the members of the context shape what is convenient for a script; they do not restrict what is possible. Run only scripts written by people you would let change the application's code.
@@ -565,3 +848,5 @@ The repository contains skills that teach an AI coding agent to use ScriptBeam w
 ## License
 
 ScriptBeam is licensed under the [Apache License 2.0](https://github.com/ngwes/ScriptBeam/blob/main/LICENSE). Copyright ngwes; see [NOTICE](https://github.com/ngwes/ScriptBeam/blob/main/NOTICE).
+
+The package `ScriptBeam.Authoring` also carries, in its folder `tools/`, components that are not part of ScriptBeam, each licensed under the MIT License: the assemblies `Microsoft.CodeAnalysis` and `Microsoft.CodeAnalysis.CSharp` of Roslyn, the .NET Compiler Platform, and the assemblies `Microsoft.Extensions.Caching.Abstractions` and `Microsoft.Extensions.Primitives` of the .NET Runtime libraries; see [THIRD-PARTY-NOTICES.txt](https://github.com/ngwes/ScriptBeam/blob/main/THIRD-PARTY-NOTICES.txt), which is also in the package.
