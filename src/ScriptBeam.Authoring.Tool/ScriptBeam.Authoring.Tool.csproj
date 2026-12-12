@@ -22,6 +22,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="ScriptBeam.Authoring.Tool.Tests" />
+    <!-- The tests of the README run the tool in-process on its examples. -->
+    <InternalsVisibleTo Include="ScriptBeam.Tests" />
   </ItemGroup>
 
 </Project>

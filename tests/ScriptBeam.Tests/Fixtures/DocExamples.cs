@@ -62,12 +62,17 @@ internal static class DocExamples
     public static IReadOnlyList<DocBlock> BlocksIn(string relativePath) => BlocksInText(Repo.Read(relativePath));
 
     // Code of the "script" block with that name.
-    public static string Script(string relativePath, string name)
+    public static string Script(string relativePath, string name) => Code(relativePath, "script", name);
+
+    // Code of the "example" block with that name.
+    public static string Example(string relativePath, string name) => Code(relativePath, "example", name);
+
+    private static string Code(string relativePath, string kind, string name)
     {
-        var matches = BlocksIn(relativePath).Where(block => block.Kind == "script" && block.Name == name).ToList();
+        var matches = BlocksIn(relativePath).Where(block => block.Kind == kind && block.Name == name).ToList();
         return matches.Count == 1
             ? matches[0].Code
-            : throw new InvalidDataException($"{relativePath} has {matches.Count} script blocks named '{name}', expected one.");
+            : throw new InvalidDataException($"{relativePath} has {matches.Count} {kind} blocks named '{name}', expected one.");
     }
 
     // Every [DocExample] name on the methods of testClass.

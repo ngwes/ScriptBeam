@@ -22,7 +22,9 @@ public class ReadmeExamplesTests
         var marked = DocExamples.BlocksIn(Readme).Where(b => b.Kind != "none").Select(b => b.Name).ToList();
         Assert.NotEmpty(marked);
         Assert.Equal(marked.Count, marked.Distinct().Count());
-        Assert.Equal(marked.Order(), DocExamples.TestedIn(typeof(ReadmeExamplesTests)).Order());
+        // The blocks on scripts written as C# classes are proved by ReadmeScriptClassTests.
+        var tested = DocExamples.TestedIn(typeof(ReadmeExamplesTests)).Concat(DocExamples.TestedIn(typeof(ReadmeScriptClassTests)));
+        Assert.Equal(marked.Order(), tested.Order());
     }
 
     [Theory]

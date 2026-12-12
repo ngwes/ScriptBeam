@@ -21,6 +21,10 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\ScriptBeam\ScriptBeam.csproj" />
+    <!-- The README's script classes go through the real generator and the real tool. The generator is referenced as
+         an ordinary assembly: the tests run it through a generator driver. -->
+    <ProjectReference Include="..\..\src\ScriptBeam.Authoring\ScriptBeam.Authoring.csproj" />
+    <ProjectReference Include="..\..\src\ScriptBeam.Authoring.Tool\ScriptBeam.Authoring.Tool.csproj" />
   </ItemGroup>
 
 </Project>
