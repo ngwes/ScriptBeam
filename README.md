@@ -560,6 +560,7 @@ The context types live in a project of their own, because two projects need them
 
 The project of the scripts is a class library that references the package and the project of the context types, and names the folder for the generated scripts:
 
+<!-- example: package/project-file -->
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
@@ -575,11 +576,11 @@ The project of the scripts is a class library that references the package and th
 
 - **The same version as the engine.** Use the version of `ScriptBeam.Authoring` that matches the version of the `ScriptBeam` package the application runs. The check is done with the engine inside the authoring package, so another version checks the scripts with another engine.
 - **A C# project.** The package works only in a C# project; in a project of another language, the build fails with an error that says so.
-- **The scripts** are the `.cs` files of the folder `Scripts` of the project, subfolders included. They are ordinary source files of the project and compile with it.
+- **The scripts** are the `.cs` files of the folder `Scripts` of the project, subfolders included. They are ordinary source files of the project and compile with it. Other `.cs` files of the project compile with it too, but are never turned into scripts.
 - **The generated scripts** go to `ScriptBeamOutputFolder`, here the folder `scripts` of the application, with the same subfolders. A relative path is relative to the folder of the project, and `\` and `/` both work on every operating system. The tool deletes the other `.csx` files under that folder, so it must be a folder of its own; see [What the build does](#what-the-build-does).
 - **One target framework.** The scripts are generated from one build of the project, so the project has a single `TargetFramework`; a project with several `TargetFrameworks` fails the build.
 - **No run-time dependency.** The base classes of the scripts are added to the project as source, so the compiled project references no ScriptBeam assembly, and `PrivateAssets="all"` keeps the package from flowing to projects that reference this one.
-- **Global usings.** The package adds a `global using` for `ScriptBeam.Authoring`, the namespace of the base classes, and, unless `ScriptBeamDefaultImports` is `false`, for the four namespaces the engine imports by default, so that the class sees the names the script sees. Leave `ImplicitUsings` off in this project (the `classlib` template turns it on): it would let the class use namespaces such as `System.IO` that the script does not have, and the check would then reject a script that uses them.
+- **Global usings.** The package adds a `global using` for `ScriptBeam.Authoring`, the namespace of the base classes, and, unless `ScriptBeamDefaultImports` is `false`, for the four namespaces the engine imports by default, so that the class sees the names the script sees. Leave `ImplicitUsings` off in this project (the `classlib` template turns it on). With it on, the project still builds, but the class can use namespaces such as `System.IO` that the script does not have, and the check then rejects a script that uses them.
 - **Dependencies beside the assembly.** The tool loads the compiled assembly of the project to read the context and result types, so the assemblies that these types depend on must be in its folder. The package sets `CopyLocalLockFileAssemblies` to `true` for that, unless the project sets it.
 - **Code analysis.** A script class is never instantiated, and it is not sealed, since it is partial and the package completes it. The package therefore adds `CA1812` and `CA1852`, the rules that report these two things, to `NoWarn` in the project of the scripts, so that a project with strict code analysis builds.
 
@@ -712,19 +713,19 @@ The project of the scripts sets these MSBuild properties and items. A relative p
 
 | Setting | Kind | Default | Meaning |
 |---|---|---|---|
-| `ScriptBeamOutputFolder` | property | none: required | The folder of the `.csx` files. When it is not set, the build fails with an error that names the property, and the tool does not run. |
+| `ScriptBeamOutputFolder` | property | none: required | The folder of the `.csx` files. When it is not set, the build fails with an error that names the property, and the tool does not run. Not needed when `ScriptBeamGenerateScripts` is `false`. |
 | `ScriptBeamScriptsFolder` | property | `Scripts` | The folder of the `.cs` files, subfolders included. When it does not exist, the build fails with an error that names the property. |
 | `ScriptBeamGenerateScripts` | property | `true` | `false` turns the generation and the check off. |
 | `ScriptBeamDefaultImports` | property | `true` | `false` checks the scripts without the engine's default imports, for an application that removes them from `ScriptEngineOptions.Imports`. The project then gets no `global using` for those four namespaces either; the one for `ScriptBeam.Authoring` is always added. |
 | `ScriptBeamImport` | item | none | The name of a namespace that the application adds to `ScriptEngineOptions.Imports`. It also becomes a `global using` of the project, so that the class sees it as the script does. It counts wherever it is declared, including in `Directory.Build.targets`. |
 | `ScriptBeamReference` | item | none | The path of an assembly file that the application adds to `ScriptEngineOptions.References`. |
 
-For an application that configures its engine with `Imports = { "Shop.Pricing" }` and references the assembly of `Shop.Pricing`:
+For an application that configures its engine with `Imports = { "Shop.Pricing" }` and references the assembly `Shop.Pricing`, a dependency of the context types that the build copies beside the assembly of the scripts:
 
 ```xml
 <ItemGroup>
   <ScriptBeamImport Include="Shop.Pricing" />
-  <ScriptBeamReference Include="..\libs\Shop.Pricing.dll" />
+  <ScriptBeamReference Include="$(OutDir)Shop.Pricing.dll" />
 </ItemGroup>
 ```
 
@@ -848,4 +849,4 @@ The repository contains skills that teach an AI coding agent to use ScriptBeam w
 
 ScriptBeam is licensed under the [Apache License 2.0](https://github.com/ngwes/ScriptBeam/blob/main/LICENSE). Copyright ngwes; see [NOTICE](https://github.com/ngwes/ScriptBeam/blob/main/NOTICE).
 
-The package `ScriptBeam.Authoring` also carries, in its folder `tools/`, assemblies of the C# compiler, which are not part of ScriptBeam and are licensed under the MIT License; see [THIRD-PARTY-NOTICES.txt](https://github.com/ngwes/ScriptBeam/blob/main/THIRD-PARTY-NOTICES.txt), which is also in the package.
+The package `ScriptBeam.Authoring` also carries, in its folder `tools/`, components that are not part of ScriptBeam, each licensed under the MIT License: the assemblies `Microsoft.CodeAnalysis` and `Microsoft.CodeAnalysis.CSharp` of Roslyn, the .NET Compiler Platform, and the assemblies `Microsoft.Extensions.Caching.Abstractions` and `Microsoft.Extensions.Primitives` of the .NET Runtime libraries; see [THIRD-PARTY-NOTICES.txt](https://github.com/ngwes/ScriptBeam/blob/main/THIRD-PARTY-NOTICES.txt), which is also in the package.
