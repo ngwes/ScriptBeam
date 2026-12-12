@@ -9,6 +9,8 @@ public partial class PackageContentTests
 {
     private const string Tool = "tools/net10.0/any/";
 
+    private const string Notices = "THIRD-PARTY-NOTICES.txt";
+
     [Fact]
     public void The_authoring_package_holds_the_generator_the_tool_and_the_build_files()
     {
@@ -19,6 +21,7 @@ public partial class PackageContentTests
                 "NOTICE",
                 "README.md",
                 "ScriptBeam.Authoring.nuspec",
+                "THIRD-PARTY-NOTICES.txt",
                 "[Content_Types].xml",
                 "_rels/.rels",
                 "analyzers/dotnet/cs/ScriptBeam.Authoring.dll",
@@ -136,6 +139,22 @@ public partial class PackageContentTests
         {
             Assert.True(PackageFeed.ReadEntry(package, entry).AsSpan().IndexOf(root) < 0, $"{entry} contains '{Repo.Root}'.");
         }
+    }
+
+    [Fact]
+    public void Every_assembly_bundled_with_the_tool_is_named_in_the_third_party_notices()
+    {
+        var package = PackageFeed.Instance.AuthoringPackage;
+        var notices = Encoding.UTF8.GetString(PackageFeed.ReadEntry(package, Notices));
+        var bundled = PackageFeed.Entries(package)
+            .Where(entry => entry.StartsWith(Tool, StringComparison.Ordinal) && entry.EndsWith(".dll", StringComparison.Ordinal))
+            .Select(entry => entry[Tool.Length..])
+            .Where(name => !name.StartsWith("ScriptBeam.", StringComparison.Ordinal))
+            .ToList();
+
+        Assert.NotEmpty(bundled);
+        Assert.All(bundled, name => Assert.Contains(name, notices, StringComparison.Ordinal));
+        Assert.Equal(File.ReadAllBytes(Path.Combine(Repo.Root, Notices)), PackageFeed.ReadEntry(package, Notices));
     }
 
     private static string? Repository(System.Xml.Linq.XDocument nuspec) =>

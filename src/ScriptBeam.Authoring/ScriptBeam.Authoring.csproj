@@ -50,6 +50,8 @@
     <None Update="build/ScriptBeam.Authoring.targets" Pack="true" PackagePath="build/ScriptBeam.Authoring.targets" />
     <None Include="..\..\README.md" Pack="true" PackagePath="\" Visible="false" />
     <None Include="..\..\NOTICE" Pack="true" PackagePath="\" Visible="false" />
+    <!-- The licences of the components the tool carries with it. -->
+    <None Include="..\..\THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="\" Visible="false" />
   </ItemGroup>
 
   <ItemGroup>
