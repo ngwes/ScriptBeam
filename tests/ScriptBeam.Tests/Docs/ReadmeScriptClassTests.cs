@@ -110,6 +110,10 @@ public class ReadmeScriptClassTests
     }
 
     [Fact]
+    public void The_usage_of_the_tool_is_the_one_in_the_readme() =>
+        Assert.Contains("```text\n" + ToolOptions.Usage.ReplaceLineEndings("\n") + "\n```\n", Repo.Read(Readme).ReplaceLineEndings("\n"), StringComparison.Ordinal);
+
+    [Fact]
     public void The_table_of_error_codes_lists_every_code_of_the_generator_and_of_the_tool()
     {
         var inSources = new[] { "src/ScriptBeam.Authoring", "src/ScriptBeam.Authoring.Tool" }
