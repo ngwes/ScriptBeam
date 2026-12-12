@@ -136,17 +136,6 @@ public class ReadmeScriptClassTests
         Assert.Equal(inSources, inReadme.Order(StringComparer.Ordinal));
     }
 
-    // The MSBuild properties and items of the package ScriptBeam.Authoring, by kind.
-    private static readonly string[] Settings =
-    [
-        "ScriptBeamDefaultImports property",
-        "ScriptBeamGenerateScripts property",
-        "ScriptBeamImport item",
-        "ScriptBeamOutputFolder property",
-        "ScriptBeamReference item",
-        "ScriptBeamScriptsFolder property",
-    ];
-
     [Fact]
     public void The_table_of_settings_lists_every_setting_of_the_package_with_its_kind()
     {
@@ -157,8 +146,32 @@ public class ReadmeScriptClassTests
             .Select(match => $"{match.Groups[1].Value} {match.Groups[2].Value}")
             .ToList();
 
+        var inPackage = SettingsOfThePackage();
+
+        Assert.NotEmpty(inPackage);
         Assert.Equal(inReadme.Count, inReadme.Distinct().Count());
-        Assert.Equal(Settings, inReadme.Order(StringComparer.Ordinal));
+        Assert.Equal(inPackage, inReadme.Order(StringComparer.Ordinal));
+    }
+
+    // Every setting that a project referencing the package can give, as "Name kind", read from the MSBuild files of the
+    // package: the ScriptBeam... properties and items that the files read, set or declare. Names that start with an
+    // underscore are private to the files, and comments are left out.
+    private static List<string> SettingsOfThePackage()
+    {
+        var build = Path.Combine(Repo.Root, "src", "ScriptBeam.Authoring", "build");
+        var text = string.Concat(new[] { "ScriptBeam.Authoring.props", "ScriptBeam.Authoring.targets" }
+            .Select(file => Regex.Replace(File.ReadAllText(Path.Combine(build, file)), "<!--.*?-->", "", RegexOptions.Singleline)));
+
+        var items = Regex.Matches(text, @"@\((ScriptBeam\w+)").Select(match => match.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
+        var properties = Regex.Matches(text, @"\$\((ScriptBeam\w+)|<(ScriptBeam\w+)[\s>/]")
+            .Select(match => match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value)
+            .Where(name => !items.Contains(name));
+
+        return items.Select(name => name + " item")
+            .Concat(properties.Select(name => name + " property"))
+            .Distinct()
+            .Order(StringComparer.Ordinal)
+            .ToList();
     }
 
     private static bool IsBuildOutput(string path)
