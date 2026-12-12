@@ -282,6 +282,172 @@ public class ContextMemberTests
         Assert.Contains("private void Bump(ref int counter) => throw null!;", source);
         Assert.Contains("private decimal Apply(in decimal amount) => throw null!;", source);
         Assert.Contains("private decimal Sum(params decimal[] amounts) => throw null!;", source);
+        Assert.Contains(
+            "private string Format(decimal amount, string currency = \"EUR\", int digits = 2, decimal factor = 1.5m, double scale = 0.25d, " +
+            "char separator = ',', bool rounded = true, global::Shop.Tier tier = (global::Shop.Tier)(1), string? note = default, " +
+            "global::System.Threading.CancellationToken cancellation = default) => throw null!;",
+            source);
+    }
+
+    [Fact]
+    public void Default_values_of_a_context_from_a_referenced_assembly_are_kept()
+    {
+        var domain = CSharpCompilation.Create(
+            "Shop",
+            [CSharpSyntaxTree.ParseText("""
+                namespace Shop
+                {
+                    public enum Tier : byte { Standard, Gold }
+
+                    public class RateContext
+                    {
+                        public string Format(
+                            decimal factor = -1.25m,
+                            float weight = 0.5f,
+                            long big = 5000000000,
+                            uint small = 7,
+                            Tier tier = Tier.Gold,
+                            Tier? maybe = null,
+                            int? limit = 3,
+                            string text = "a \"quoted\"\nline") => "";
+                    }
+                }
+                """, GeneratorRun.ParseOptions)],
+            GeneratorRun.FrameworkReferences,
+            GeneratorRun.CompilationOptions);
+        using var image = new MemoryStream();
+        Assert.True(domain.Emit(image).Success);
+
+        var run = GeneratorRun.For(
+            [Shop.EngineImports, """
+            using Shop;
+
+            partial class Rates : Script<RateContext, int>
+            {
+                protected override int Run() => Format().Length + Format(tier: Tier.Standard).Length;
+            }
+            """],
+            [MetadataReference.CreateFromImage(image.ToArray())]);
+
+        run.AssertCompilesCleanly();
+        Assert.Contains(
+            "private string Format(decimal factor = -1.25m, float weight = 0.5f, long big = 5000000000L, uint small = 7U, " +
+            "global::Shop.Tier tier = (global::Shop.Tier)(1), global::Shop.Tier? maybe = default, int? limit = 3, " +
+            "string text = \"a \\\"quoted\\\"\\nline\") => throw null!;",
+            run.Source("Rates.Context.g.cs"));
+    }
+
+    [Fact]
+    public void Members_of_any_type_shape_are_written_so_that_they_compile()
+    {
+        var run = GeneratorRun.For(Shop.EngineImports, Shop.Domain, """
+            namespace Shop
+            {
+                public class ReportContext
+                {
+                    private decimal total;
+
+                    public (int Count, string Name) Summary { get; init; }
+
+                    public int? Limit { get; init; }
+
+                    public Order[] History { get; init; } = [];
+
+                    public Dictionary<string, List<Order?>> ByCustomer { get; init; } = new();
+
+                    public Settings Options { get; init; } = new();
+
+                    public ref decimal Total => ref total;
+
+                    public ref readonly decimal Frozen => ref total;
+
+                    public ref decimal Find(string id) => ref total;
+
+                    public class Settings
+                    {
+                        public bool Verbose { get; init; }
+                    }
+                }
+            }
+            """, """
+            using Shop;
+
+            partial class Report : Script<ReportContext, decimal>
+            {
+                protected override decimal Run()
+                {
+                    Total = 10m;
+                    Find("A-1") += 1m;
+                    var (count, name) = Summary;
+                    ReportContext.Settings options = Options;
+                    return count + name.Length + (Limit ?? 0) + History.Length + ByCustomer.Count + (options.Verbose ? 1 : 0) + Frozen;
+                }
+            }
+            """);
+
+        run.AssertCompilesCleanly();
+    }
+
+    [Fact]
+    public void A_record_context_is_used_by_name()
+    {
+        var run = GeneratorRun.For(Shop.EngineImports, Shop.Domain, """
+            namespace Shop
+            {
+                public record CheckoutContext(Order Order, Customer Customer)
+                {
+                    public decimal Rate { get; init; } = 0.1m;
+                }
+            }
+            """, """
+            using Shop;
+
+            partial class Checkout : Script<CheckoutContext, decimal>
+            {
+                protected override decimal Run() => Customer.IsVip ? Order.Total * Rate : 0m;
+            }
+            """);
+
+        run.AssertCompilesCleanly();
+    }
+
+    [Fact]
+    public void A_member_hidden_by_a_member_of_a_derived_context_type_is_left_out()
+    {
+        var run = GeneratorRun.For(Shop.EngineImports, Shop.Domain, """
+            namespace Shop
+            {
+                public class BaseContext
+                {
+                    public object Subject { get; init; } = new();
+
+                    public decimal Rate(string country) => 0m;
+
+                    public decimal Rate(string country, Customer customer) => 0m;
+                }
+
+                public class OrderContext : BaseContext
+                {
+                    public new Order Subject { get; init; } = new();
+
+                    public new decimal Rate(string country) => 1m;
+                }
+            }
+            """, """
+            using Shop;
+
+            partial class Discount : Script<OrderContext, decimal>
+            {
+                protected override decimal Run() => Subject.Total * Rate("IT") + Rate("IT", new Customer());
+            }
+            """);
+
+        run.AssertCompilesCleanly();
+        var source = run.Source("Discount.Context.g.cs");
+        Assert.Contains("private global::Shop.Order Subject", source);
+        Assert.DoesNotContain("private object Subject", source);
+        Assert.Contains("private decimal Rate(string country) => throw null!;", source);
+        Assert.Contains("private decimal Rate(string country, global::Shop.Customer customer) => throw null!;", source);
     }
 
     [Fact]
