@@ -237,12 +237,14 @@ public class ScriptParityTests
                     public string Find(string key) => key;
 
                     public event EventHandler Changed;
+
+                    public dynamic Data { get; set; }
                 }
             }
             """,
             "Shop.LegacyContext",
             typeof(int),
-            "Name = null; Code = null; Tags.Add(null); Changed += null; return Find(null).Length;",
+            "Name = null; Code = null; Data = null; Tags.Add(null); Changed += null; return Find(null).Length;",
             contextOptions: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Disable));
 
         both.AssertBothCompile();
@@ -279,6 +281,89 @@ public class ScriptParityTests
         var both = ScriptAndClass.Compile(Covariant, "Shop.SourceContext", typeof(int), body);
 
         both.AssertBothCompile();
+    }
+
+    // C# binds a call to the member that an override overrides, so Obsolete and Conditional come from there; nullable
+    // analysis reads the member as declared in the type of the receiver, so the nullable attributes come from the override.
+    private const string Overrides = """
+        namespace Shop
+        {
+            public class RulesBase
+            {
+                public virtual int Count() => 0;
+
+                [AllowNull]
+                public virtual string Name { get; set; } = "";
+
+                public virtual bool TryGet(string key, [NotNullWhen(true)] out string? value)
+                {
+                    value = key;
+                    return true;
+                }
+
+                [Conditional("NEVER_DEFINED")]
+                public virtual void Log(string message)
+                {
+                }
+
+                public virtual string Label { get; set; } = "";
+            }
+
+            public class RulesContext : RulesBase
+            {
+                [Obsolete("Do not count.", true)]
+                public override int Count() => 1;
+
+                public override string Name { get; set; } = "";
+
+                public override bool TryGet(string key, out string? value)
+                {
+                    value = key;
+                    return true;
+                }
+
+                public override void Log(string message)
+                {
+                }
+
+                [AllowNull]
+                public override string Label { get; set; } = "";
+            }
+        }
+        """;
+
+    [Fact]
+    public void An_override_marked_obsolete_is_used_as_the_member_it_overrides()
+    {
+        var both = ScriptAndClass.Compile(Overrides, "Shop.RulesContext", typeof(int), "return Count();");
+
+        both.AssertBothCompile();
+    }
+
+    [Fact]
+    public void A_nullable_attribute_added_by_an_override_applies()
+    {
+        var both = ScriptAndClass.Compile(Overrides, "Shop.RulesContext", typeof(int), "Label = null; return 0;");
+
+        both.AssertBothCompile();
+    }
+
+    [Theory]
+    [InlineData("Name = null; return 0;")]
+    [InlineData("if (TryGet(\"a\", out var value)) return value.Length; return 0;")]
+    public void The_nullable_attributes_of_an_override_are_its_own(string body)
+    {
+        var both = ScriptAndClass.Compile(Overrides, "Shop.RulesContext", typeof(int), body);
+
+        both.AssertBothFailWithSameErrors();
+    }
+
+    [Fact]
+    public void A_conditional_member_stays_conditional_when_it_is_overridden()
+    {
+        var both = ScriptAndClass.Compile(Overrides, "Shop.RulesContext", typeof(int), "Action<string> log = Log; return 0;");
+
+        both.AssertBothFailWithSameErrors();
     }
 
     private const string Attributes = """

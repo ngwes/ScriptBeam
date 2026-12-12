@@ -30,7 +30,11 @@ internal static class ContextMembers
     /// <summary>Types written fully qualified, for members compiled without nullable annotations.</summary>
     private static readonly SymbolDisplayFormat ObliviousFormat = SymbolDisplayFormat.FullyQualifiedFormat;
 
-    private static readonly HashSet<string> CopiedAttributes = new(StringComparer.Ordinal)
+    /// <summary>
+    /// The attributes of nullable analysis. C# reads them from the member as declared in the type of the receiver, so
+    /// they are copied from the most derived override.
+    /// </summary>
+    private static readonly HashSet<string> FlowAttributes = new(StringComparer.Ordinal)
     {
         "System.Diagnostics.CodeAnalysis.AllowNullAttribute",
         "System.Diagnostics.CodeAnalysis.DisallowNullAttribute",
@@ -43,6 +47,14 @@ internal static class ContextMembers
         "System.Diagnostics.CodeAnalysis.DoesNotReturnIfAttribute",
         "System.Diagnostics.CodeAnalysis.MemberNotNullAttribute",
         "System.Diagnostics.CodeAnalysis.MemberNotNullWhenAttribute",
+    };
+
+    /// <summary>
+    /// The attributes that change how a call binds. C# binds a call to the member that an override overrides, so they
+    /// are copied from the member at the root of the chain of overrides.
+    /// </summary>
+    private static readonly HashSet<string> BindingAttributes = new(StringComparer.Ordinal)
+    {
         "System.ObsoleteAttribute",
         "System.Diagnostics.ConditionalAttribute",
         "System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute",
@@ -167,7 +179,7 @@ internal static class ContextMembers
     private static ContextMember? Create(ISymbol member)
     {
         var types = SignatureTypes(member).ToArray();
-        var obsolete = IsObsolete(member);
+        var obsolete = IsObsolete(Original(member));
         if (types.Any(type => !CanBeWritten(type, obsolete)))
         {
             return null;
@@ -238,11 +250,43 @@ internal static class ContextMembers
             attribute.ConstructorArguments.Length == 2 &&
             attribute.ConstructorArguments[1].Value is true);
 
+    /// <summary>The member that <paramref name="member"/> overrides, followed to the root of the chain of overrides.</summary>
+    private static ISymbol Original(ISymbol member)
+    {
+        switch (member)
+        {
+            case IMethodSymbol method:
+                while (method.OverriddenMethod is { } overridden)
+                {
+                    method = overridden;
+                }
+
+                return method;
+            case IPropertySymbol property:
+                while (property.OverriddenProperty is { } overridden)
+                {
+                    property = overridden;
+                }
+
+                return property;
+            case IEventSymbol @event:
+                while (@event.OverriddenEvent is { } overridden)
+                {
+                    @event = overridden;
+                }
+
+                return @event;
+            default:
+                return member;
+        }
+    }
+
     /// <summary>Whether a type was compiled without nullable annotations, in whole or in part.</summary>
     private static bool IsOblivious(ITypeSymbol type) => type switch
     {
         IArrayTypeSymbol array => array.NullableAnnotation == NullableAnnotation.None || IsOblivious(array.ElementType),
         ITypeParameterSymbol parameter => parameter.NullableAnnotation == NullableAnnotation.None,
+        IDynamicTypeSymbol dynamic => dynamic.NullableAnnotation == NullableAnnotation.None,
         INamedTypeSymbol named =>
             (named.IsReferenceType && named.NullableAnnotation == NullableAnnotation.None) || named.TypeArguments.Any(IsOblivious),
         _ => false,
@@ -303,20 +347,21 @@ internal static class ContextMembers
 
             // In metadata the nullable attributes of a property sit on its accessors: what the getter returns and what
             // the setter accepts. Written on the property, they mean the same.
-            var attributes = Attributes(property.GetAttributes(), "")
-                .Concat(Attributes(getter is null ? Enumerable.Empty<AttributeData>() : getter.GetReturnTypeAttributes(), "", "MaybeNullAttribute", "NotNullAttribute"))
-                .Concat(Attributes(setter is null ? Enumerable.Empty<AttributeData>() : setter.Parameters.Last().GetAttributes(), "", "AllowNullAttribute", "DisallowNullAttribute"))
+            var original = (IPropertySymbol)Original(property);
+            var attributes = MemberAttributes(property, original)
+                .Concat(Attributes(getter is null ? Enumerable.Empty<AttributeData>() : getter.GetReturnTypeAttributes(), "", FlowAttributes, "MaybeNullAttribute", "NotNullAttribute"))
+                .Concat(Attributes(setter is null ? Enumerable.Empty<AttributeData>() : setter.Parameters.Last().GetAttributes(), "", FlowAttributes, "AllowNullAttribute", "DisallowNullAttribute"))
                 .Distinct(StringComparer.Ordinal);
 
             var accessors = new List<string>();
             if (getter is not null)
             {
-                accessors.Add(string.Concat(Attributes(getter.GetAttributes(), "").Select(attribute => attribute + " ")) + "get => throw null!;");
+                accessors.Add(string.Concat(MemberAttributes(getter, original.GetMethod ?? getter).Select(attribute => attribute + " ")) + "get => throw null!;");
             }
 
             if (setter is not null)
             {
-                accessors.Add(string.Concat(Attributes(setter.GetAttributes(), "").Select(attribute => attribute + " ")) + "set { }");
+                accessors.Add(string.Concat(MemberAttributes(setter, original.SetMethod ?? setter).Select(attribute => attribute + " ")) + "set { }");
             }
 
             return Member(
@@ -342,14 +387,14 @@ internal static class ContextMembers
                 declaration = $"{modifiers}{Type(field.Type)} {Escape(field.Name)}{initializer};";
             }
 
-            return Member(field, isMethod: false, Attributes(field.GetAttributes(), ""), declaration);
+            return Member(field, isMethod: false, MemberAttributes(field, field), declaration);
         }
 
         public ContextMember Event(IEventSymbol @event) =>
             Member(
                 @event,
                 isMethod: false,
-                Attributes(@event.GetAttributes(), ""),
+                MemberAttributes(@event, Original(@event)),
                 $"{Modifiers(@event)}event {Type(@event.Type)} {Escape(@event.Name)} {{ add {{ }} remove {{ }} }}");
 
         public ContextMember Method(IMethodSymbol method)
@@ -370,7 +415,8 @@ internal static class ContextMembers
                 text.Append('<').Append(string.Join(", ", method.TypeParameters.Select(parameter => Escape(parameter.Name)))).Append('>');
             }
 
-            text.Append('(').Append(string.Join(", ", method.Parameters.Select(Parameter))).Append(')');
+            var original = (IMethodSymbol)Original(method);
+            text.Append('(').Append(string.Join(", ", method.Parameters.Select(parameter => Parameter(parameter, original.Parameters[parameter.Ordinal])))).Append(')');
             foreach (var parameter in method.TypeParameters)
             {
                 var constraints = Constraints(parameter);
@@ -381,7 +427,7 @@ internal static class ContextMembers
             }
 
             text.Append(" => throw null!;");
-            var attributes = Attributes(method.GetAttributes(), "").Concat(Attributes(method.GetReturnTypeAttributes(), "return: "));
+            var attributes = MemberAttributes(method, original).Concat(Attributes(method.GetReturnTypeAttributes(), "return: ", FlowAttributes));
             return Member(method, isMethod: true, attributes, text.ToString());
         }
 
@@ -410,10 +456,10 @@ internal static class ContextMembers
             return new ContextMember(member.Name, signature, isMethod, string.Join("\n", lines));
         }
 
-        private string Parameter(IParameterSymbol parameter)
+        private string Parameter(IParameterSymbol parameter, IParameterSymbol original)
         {
             var text = new StringBuilder();
-            foreach (var attribute in Attributes(parameter.GetAttributes(), ""))
+            foreach (var attribute in MemberAttributes(parameter, original))
             {
                 text.Append(attribute).Append(' ');
             }
@@ -451,15 +497,23 @@ internal static class ContextMembers
         }
 
         /// <summary>
-        /// The attributes among <paramref name="attributes"/> that change how a use of the member compiles, written with
+        /// The attributes that change how a use of a member (or parameter, or accessor) compiles: those of nullable
+        /// analysis from <paramref name="declared"/>, those that change binding from <paramref name="original"/>, the
+        /// same symbol at the root of its chain of overrides.
+        /// </summary>
+        private IEnumerable<string> MemberAttributes(ISymbol declared, ISymbol original) =>
+            Attributes(declared.GetAttributes(), "", FlowAttributes).Concat(Attributes(original.GetAttributes(), "", BindingAttributes));
+
+        /// <summary>
+        /// The attributes among <paramref name="attributes"/> whose type is in <paramref name="kinds"/>, written with
         /// <paramref name="target"/>; only those named in <paramref name="only"/>, when it is not empty.
         /// </summary>
-        private IEnumerable<string> Attributes(IEnumerable<AttributeData> attributes, string target, params string[] only)
+        private IEnumerable<string> Attributes(IEnumerable<AttributeData> attributes, string target, HashSet<string> kinds, params string[] only)
         {
             foreach (var attribute in attributes)
             {
                 if (attribute.AttributeClass is not { } type ||
-                    !CopiedAttributes.Contains(type.ToDisplayString()) ||
+                    !kinds.Contains(type.ToDisplayString()) ||
                     (only.Length > 0 && !only.Contains(type.Name)))
                 {
                     continue;
