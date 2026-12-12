@@ -249,6 +249,43 @@ public class SettingsTests
     }
 
     [Fact]
+    public void An_import_declared_after_the_package_reaches_the_class_and_the_script()
+    {
+        // Directory.Build.targets is imported after the build files of the packages.
+        using var solution = new TestSolution();
+        solution.Write("Directory.Build.targets", """
+            <Project>
+              <ItemGroup>
+                <ScriptBeamImport Include="Shop.Rules" />
+              </ItemGroup>
+            </Project>
+            """);
+        solution.WriteScript("Threshold.cs", """
+            using Shop;
+
+            partial class Threshold : Script<DiscountContext, decimal>
+            {
+                protected override decimal Run() => Order.Total > Limits.VipThreshold ? 50m : 0m;
+            }
+            """);
+        // The IDE takes the global usings from a design-time build, which does not build the projects it references.
+        DotNet.Run(solution.Root, "build", Path.Combine(solution.Root, "Shop", "Shop.csproj"), "--disable-build-servers", "-nologo", "-tl:off").AssertExitCode(0);
+
+        var designTime = solution.Build("-p:DesignTimeBuild=true");
+
+        designTime.AssertExitCode(0);
+        var usings = File.ReadAllText(Path.Combine(solution.ScriptsProjectFolder, "obj", "Debug", "net10.0", "Shop.Scripts.GlobalUsings.g.cs"));
+        Assert.Contains("global using Shop.Rules;", usings);
+        Assert.Contains("global using ScriptBeam.Authoring;", usings);
+        Assert.Contains("global using System.Linq;", usings);
+
+        var build = solution.Build();
+
+        build.AssertExitCode(0);
+        Assert.Equal(50m, ScriptRunner.Run(solution, "Threshold.csx", "VipOrder", "Shop.Rules"));
+    }
+
+    [Fact]
     public void Folder_settings_written_on_lines_of_their_own_are_used_without_the_white_space()
     {
         using var solution = new TestSolution();

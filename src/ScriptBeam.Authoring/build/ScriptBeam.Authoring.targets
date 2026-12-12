@@ -1,7 +1,7 @@
 <Project>
 
   <!-- The script classes see what the scripts see: the base classes, the namespaces the engine imports by default,
-       and the ScriptBeamImport namespaces. -->
+       and the ScriptBeamImport namespaces (added by AddScriptBeamImportUsings). -->
   <ItemGroup>
     <Using Include="ScriptBeam.Authoring" />
   </ItemGroup>
@@ -19,9 +19,13 @@
     <NoWarn>$(NoWarn);CA1812;CA1852</NoWarn>
   </PropertyGroup>
 
-  <ItemGroup>
-    <Using Include="@(ScriptBeamImport)" />
-  </ItemGroup>
+  <!-- Every ScriptBeamImport namespace is a global using of the project, wherever the item is declared, even after this
+       file, as in Directory.Build.targets. Runs in design-time builds too, so that the IDE sees the same usings. -->
+  <Target Name="AddScriptBeamImportUsings" BeforeTargets="GenerateGlobalUsings">
+    <ItemGroup>
+      <Using Include="@(ScriptBeamImport)" />
+    </ItemGroup>
+  </Target>
 
   <!--
     After the build, the tool turns every .cs file of the folder of the script classes into a .csx script in the
