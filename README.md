@@ -33,7 +33,7 @@ dotnet add package ScriptBeam
 
 It depends on `Microsoft.CodeAnalysis.CSharp` (the C# compiler) and `Microsoft.Extensions.Caching.Abstractions` (for `IDistributedCache`). It does not depend on any particular cache backend.
 
-A second package, `ScriptBeam.Authoring`, is optional: it lets you write scripts as C# classes, with the help of an IDE, and checks every script when the project builds. It goes in a class library of its own, not in the application; see [Writing scripts as C# classes](#writing-scripts-as-c-classes).
+A second package, `ScriptBeam.Authoring`, is optional: it lets you write scripts as C# classes, with the help of an IDE, and checks every script when the project builds. It is a development dependency with no package dependencies of its own, and it goes in a class library of its own, not in the application; see [Writing scripts as C# classes](#writing-scripts-as-c-classes).
 
 ## Quick start
 
@@ -574,9 +574,13 @@ The project of the scripts is a class library that references the package and th
 ```
 
 - **The scripts** are the `.cs` files of the folder `Scripts` of the project, subfolders included. They are ordinary source files of the project and compile with it.
-- **The generated scripts** go to `ScriptBeamOutputFolder`, here the folder `scripts` of the application, with the same subfolders. The tool deletes the other `.csx` files under that folder, so it must be a folder of its own; see [What the build does](#what-the-build-does).
+- **The generated scripts** go to `ScriptBeamOutputFolder`, here the folder `scripts` of the application, with the same subfolders. A relative path is relative to the folder of the project, and `\` and `/` both work on every operating system. The tool deletes the other `.csx` files under that folder, so it must be a folder of its own; see [What the build does](#what-the-build-does).
+- **One target framework.** The scripts are generated from one build of the project, so the project has a single `TargetFramework`; a project with several `TargetFrameworks` fails the build.
 - **No run-time dependency.** The base classes of the scripts are added to the project as source, so the compiled project references no ScriptBeam assembly, and `PrivateAssets="all"` keeps the package from flowing to projects that reference this one.
-- **Global usings.** The package adds a `global using` for `ScriptBeam.Authoring`, the namespace of the base classes, and for the four namespaces the engine imports by default, so that the class sees the names the script sees. Leave `ImplicitUsings` off in this project (the `classlib` template turns it on): it would let the class use namespaces that the script does not have, and the check would then reject the script.
+- **Global usings.** The package adds a `global using` for `ScriptBeam.Authoring`, the namespace of the base classes, and, unless `ScriptBeamDefaultImports` is `false`, for the four namespaces the engine imports by default, so that the class sees the names the script sees. Leave `ImplicitUsings` off in this project (the `classlib` template turns it on): it would let the class use namespaces such as `System.IO` that the script does not have, and the check would then reject a script that uses them.
+- **Dependencies beside the assembly.** The tool loads the compiled assembly of the project to read the context and result types, so the assemblies that these types depend on must be in its folder. The package sets `CopyLocalLockFileAssemblies` to `true` for that, unless the project sets it.
+
+The package works with `dotnet build` and with the builds of Visual Studio.
 
 Commit the `.csx` files with the `.cs` files. The `.csx` files are what the application runs: a review shows the exact text that will run, and the application builds without the project of the scripts. How the application reads them, from files next to it, from embedded resources or from a database, is up to it, as for any script.
 
@@ -668,7 +672,7 @@ return Order.Total > 1000m
 
 ### What the build does
 
-After the project of the scripts has compiled, the build runs the tool `ScriptBeam.Authoring.Tool` on it. The tool reads every `.cs` file of the folder of the scripts, writes the script of each, and checks each script. A problem fails the build.
+After the project of the scripts has compiled, the target `GenerateScriptBeamScripts`, which runs after `Build`, starts the tool `ScriptBeam.Authoring.Tool` on it. The tool reads every `.cs` file of the folder of the scripts, writes the script of each, and checks each script. A problem fails the build. The target runs on every build, and the tool writes only the files that changed; it does not run in the background builds that an IDE makes while you type.
 
 Each `.cs` file gives one `.csx` file, at the same relative path under the output folder: `Scripts/Orders/Discount.cs` gives `Orders/Discount.csx`. The file is read with the C# parser, not edited as text, and the script is made of:
 
@@ -686,7 +690,9 @@ Everything else in the file, such as the name of the class, its base class and t
 <path of the .cs file>(<line>,<column>): error <code>: <message>
 ```
 
-A compile error of the script is reported at the line and column of the `.cs` file it comes from, with its compiler code, and its message ends with `[the generated script does not compile: <path of the .csx file>, line <line>]`, naming the place in the script. An error on a line of the script that does not come from the `.cs` file, such as the header, is reported at the name of the class. The codes of the tool are in [Rules and error codes](#rules-and-error-codes).
+A compile error of the script is reported at the line and column of the `.cs` file it comes from, with its compiler code, and its message ends with `[the generated script does not compile: <path of the .csx file>, line <line>]`, naming the place in the script. The messages of the check are always in English. An error on a line of the script that does not come from the `.cs` file, such as the header, is reported at the name of the class. The codes of the tool are in [Rules and error codes](#rules-and-error-codes).
+
+After the tool's own error lines, the build adds one error that sums up the failure: `ScriptBeam.Authoring could not generate the scripts: <reason>`, where the reason is the last line of the tool, or, for arguments the tool refused, such as an output folder of the wrong kind, its message. The package also fails the build, before the tool runs, when `ScriptBeamOutputFolder` is not set, when the folder of the script classes does not exist, and when the project has several target frameworks; each of these errors names what to change.
 
 **All or nothing.** When any script has a problem, nothing is written and nothing is deleted: the output folder stays as it was, and the last line of the output says how many scripts failed. When every script is good, the `.csx` files under the output folder become exactly the scripts of this run:
 
@@ -699,22 +705,23 @@ Because it deletes the `.csx` files it does not generate, **the output folder mu
 
 ### Settings
 
-The project of the scripts sets these MSBuild properties and items:
+The project of the scripts sets these MSBuild properties and items. A relative path is relative to the folder of the project, and `\` and `/` both work on every operating system.
 
 | Setting | Kind | Default | Meaning |
 |---|---|---|---|
-| `ScriptBeamOutputFolder` | property | none: required | The folder of the `.csx` files, relative to the project folder. When it is not set, the build fails with an error that names the property, and the tool does not run. |
-| `ScriptBeamScriptsFolder` | property | `Scripts` under the project folder | The folder of the `.cs` files, subfolders included. |
+| `ScriptBeamOutputFolder` | property | none: required | The folder of the `.csx` files. When it is not set, the build fails with an error that names the property, and the tool does not run. |
+| `ScriptBeamScriptsFolder` | property | `Scripts` | The folder of the `.cs` files, subfolders included. When it does not exist, the build fails with an error that names the property. |
 | `ScriptBeamGenerateScripts` | property | `true` | `false` turns the generation and the check off. |
-| `ScriptBeamDefaultImports` | property | `true` | `false` checks the scripts without the engine's default imports, for an application that removes them from `ScriptEngineOptions.Imports`. |
-| `ScriptBeamImport` | item | none | A namespace that the application adds to `ScriptEngineOptions.Imports`. It also becomes a `global using` of the project, so that the class sees it as the script does. |
-| `ScriptBeamReference` | item | none | An assembly that the application adds to `ScriptEngineOptions.References`. |
+| `ScriptBeamDefaultImports` | property | `true` | `false` checks the scripts without the engine's default imports, for an application that removes them from `ScriptEngineOptions.Imports`. The project then gets no `global using` for those four namespaces either; the one for `ScriptBeam.Authoring` is always added. |
+| `ScriptBeamImport` | item | none | The name of a namespace that the application adds to `ScriptEngineOptions.Imports`. It also becomes a `global using` of the project, so that the class sees it as the script does. |
+| `ScriptBeamReference` | item | none | The path of an assembly file that the application adds to `ScriptEngineOptions.References`. |
 
-For an application that configures its engine with `Imports = { "Shop.Pricing" }`:
+For an application that configures its engine with `Imports = { "Shop.Pricing" }` and references the assembly of `Shop.Pricing`:
 
 ```xml
 <ItemGroup>
   <ScriptBeamImport Include="Shop.Pricing" />
+  <ScriptBeamReference Include="..\libs\Shop.Pricing.dll" />
 </ItemGroup>
 ```
 
@@ -769,7 +776,7 @@ Without the MSBuild integration, for example from a build script of your own, st
 dotnet path/to/ScriptBeam.Authoring.Tool.dll --input Shop.Scripts/Scripts --output Shop.App/scripts --assembly Shop.Scripts/bin/Debug/net10.0/Shop.Scripts.dll
 ```
 
-`--assembly` is the compiled assembly of the project of the scripts, so build the project first. The assemblies it depends on must be in its folder; for context types that depend on NuGet packages, set `CopyLocalLockFileAssemblies` to `true` in the project of the scripts. The options:
+`--assembly` is the compiled assembly of the project of the scripts, so build the project first. The assemblies it depends on must be in its folder. The package takes care of that; without it, for context types that depend on NuGet packages, set `CopyLocalLockFileAssemblies` to `true` in the project of the scripts yourself. The options:
 
 ```text
 Usage: ScriptBeam.Authoring.Tool --input <folder> --output <folder> --assembly <path> [--import <namespace>]... [--reference <path>]... [--no-default-imports]
