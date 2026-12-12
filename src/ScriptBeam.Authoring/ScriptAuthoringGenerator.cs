@@ -23,10 +23,34 @@ namespace ScriptBeam.Authoring;
 [Generator(LanguageNames.CSharp)]
 public sealed class ScriptAuthoringGenerator : IIncrementalGenerator
 {
+    /// <summary>The name of the pipeline step that describes the script classes, for tests of incremental runs.</summary>
+    internal const string ScriptClassesStep = "ScriptClasses";
+
     /// <inheritdoc/>
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
         context.RegisterPostInitializationOutput(static output =>
             output.AddSource(BaseClasses.HintName, SourceText.From(BaseClasses.Source, Encoding.UTF8)));
+
+        var scriptClasses = context.SyntaxProvider
+            .CreateSyntaxProvider(
+                static (node, _) => ScriptClassReader.CanBeScriptClass(node),
+                static (syntax, cancellation) => ScriptClassReader.Read(syntax, cancellation))
+            .Where(static scriptClass => scriptClass is not null)
+            .Select(static (scriptClass, _) => scriptClass!)
+            .WithTrackingName(ScriptClassesStep);
+
+        context.RegisterSourceOutput(scriptClasses, static (output, scriptClass) =>
+        {
+            foreach (var diagnostic in scriptClass.Diagnostics)
+            {
+                output.ReportDiagnostic(diagnostic.ToDiagnostic());
+            }
+
+            if (scriptClass.Source is not null)
+            {
+                output.AddSource(scriptClass.HintName, SourceText.From(scriptClass.Source, Encoding.UTF8));
+            }
+        });
     }
 }

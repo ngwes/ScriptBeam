@@ -63,17 +63,22 @@ internal sealed class GeneratorRun
 
     public static GeneratorRun For(params string[] sources) => For(sources, []);
 
-    public static GeneratorRun For(string[] sources, MetadataReference[] references)
+    public static GeneratorRun For(
+        string[] sources,
+        MetadataReference[] references,
+        CSharpParseOptions? parseOptions = null,
+        CSharpCompilationOptions? compilationOptions = null)
     {
+        parseOptions ??= ParseOptions;
         var compilation = CSharpCompilation.Create(
             "Scripts",
-            sources.Select((source, index) => CSharpSyntaxTree.ParseText(source, ParseOptions, path: $"Source{index}.cs")),
+            sources.Select((source, index) => CSharpSyntaxTree.ParseText(source, parseOptions, path: $"Source{index}.cs")),
             FrameworkReferences.Concat(references),
-            CompilationOptions);
+            compilationOptions ?? CompilationOptions);
 
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             [new ScriptAuthoringGenerator().AsSourceGenerator()],
-            parseOptions: ParseOptions,
+            parseOptions: parseOptions,
             driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true));
 
         return Run(driver, compilation);
