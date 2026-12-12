@@ -136,6 +136,31 @@ public class ReadmeScriptClassTests
         Assert.Equal(inSources, inReadme.Order(StringComparer.Ordinal));
     }
 
+    // The MSBuild properties and items of the package ScriptBeam.Authoring, by kind.
+    private static readonly string[] Settings =
+    [
+        "ScriptBeamDefaultImports property",
+        "ScriptBeamGenerateScripts property",
+        "ScriptBeamImport item",
+        "ScriptBeamOutputFolder property",
+        "ScriptBeamReference item",
+        "ScriptBeamScriptsFolder property",
+    ];
+
+    [Fact]
+    public void The_table_of_settings_lists_every_setting_of_the_package_with_its_kind()
+    {
+        var inReadme = Repo.Read(Readme)
+            .Split('\n')
+            .Select(line => Regex.Match(line, @"^\|\s*`([^`]+)`\s*\|\s*(property|item)\s*\|"))
+            .Where(match => match.Success)
+            .Select(match => $"{match.Groups[1].Value} {match.Groups[2].Value}")
+            .ToList();
+
+        Assert.Equal(inReadme.Count, inReadme.Distinct().Count());
+        Assert.Equal(Settings, inReadme.Order(StringComparer.Ordinal));
+    }
+
     private static bool IsBuildOutput(string path)
     {
         var parts = path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
