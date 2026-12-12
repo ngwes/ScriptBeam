@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using ScriptBeam.Authoring.Tool.Tests.Fixtures;
 
 namespace ScriptBeam.Authoring.Tool.Tests;
@@ -16,10 +15,7 @@ public class OutputFolderTests
         File.WriteAllText(precious, "return 1m;\n");
         workspace.WriteOutput("stale.csx", "return 2m;\n");
         var link = Path.Combine(workspace.Output, "link");
-        if (!TryLinkFolder(link, outside))
-        {
-            return;
-        }
+        Links.LinkFolder(link, outside);
 
         var result = workspace.Run();
 
@@ -44,10 +40,7 @@ public class OutputFolderTests
         Directory.CreateDirectory(outside);
         workspace.WriteOutput("old/rule.csx", "return 2m;\n");
         var link = Path.Combine(workspace.Output, "old", "link");
-        if (!TryLinkFolder(link, outside))
-        {
-            return;
-        }
+        Links.LinkFolder(link, outside);
 
         var result = workspace.Run();
 
@@ -56,7 +49,7 @@ public class OutputFolderTests
         Assert.True(Directory.Exists(outside));
     }
 
-    [Fact]
+    [FactWhenFileLinksCanBeMade]
     public void A_linked_csx_file_is_neither_followed_nor_removed()
     {
         using var workspace = new Workspace().Build(new ScriptClass("Discount"));
@@ -65,15 +58,7 @@ public class OutputFolderTests
         File.WriteAllText(outside, "return 1m;\n");
         Directory.CreateDirectory(workspace.Output);
         var link = Path.Combine(workspace.Output, "linked.csx");
-        try
-        {
-            File.CreateSymbolicLink(link, outside);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            // Creating a symbolic link to a file needs a privilege on Windows.
-            return;
-        }
+        File.CreateSymbolicLink(link, outside);
 
         var result = workspace.Run();
 
@@ -90,10 +75,7 @@ public class OutputFolderTests
         var outside = Path.Combine(workspace.Root, "ext");
         Directory.CreateDirectory(outside);
         var link = Path.Combine(workspace.Output, "link");
-        if (!TryLinkFolder(link, outside))
-        {
-            return;
-        }
+        Links.LinkFolder(link, outside);
 
         var result = workspace.Run();
 
@@ -208,15 +190,9 @@ public class OutputFolderTests
         Assert.Equal(folders, workspace.Folders());
     }
 
-    [Fact]
+    [FactOnCaseInsensitiveFileSystem]
     public void A_source_renamed_only_in_case_renames_its_script()
     {
-        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS())
-        {
-            // A file system that tells case apart sees two different files.
-            return;
-        }
-
         using var workspace = new Workspace().Build(new ScriptClass("Discount"));
         var source = workspace.Write("Discount.cs", RunTests.Source("Discount"));
         workspace.Run();
@@ -227,31 +203,5 @@ public class OutputFolderTests
 
         Assert.Equal(["discount.cs -> discount.csx (written)", "1 script(s) generated and checked."], result.Lines);
         Assert.Equal(["discount.csx"], Directory.GetFiles(workspace.Output).Select(Path.GetFileName));
-    }
-
-    // A junction on Windows, which needs no privilege; a symbolic link elsewhere.
-    private static bool TryLinkFolder(string link, string target)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(link)!);
-        if (OperatingSystem.IsWindows())
-        {
-            using var process = Process.Start(new ProcessStartInfo("cmd.exe", ["/c", "mklink", "/J", link, target])
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            })!;
-            process.WaitForExit();
-            return process.ExitCode == 0;
-        }
-
-        try
-        {
-            Directory.CreateSymbolicLink(link, target);
-            return true;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
     }
 }
