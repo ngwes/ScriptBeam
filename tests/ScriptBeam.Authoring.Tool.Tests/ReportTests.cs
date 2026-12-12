@@ -102,21 +102,14 @@ public class ReportTests
     }
 
     [Fact]
-    public void SBT007_a_class_in_another_namespace_of_the_assembly()
+    public void SBT007_a_class_of_the_same_name_in_a_namespace_of_the_assembly()
     {
-        using var workspace = new Workspace().Build(new ScriptClass("Discount"));
-        var path = workspace.Write("discount.cs", """
-            namespace Shop.Scripts;
-
-            partial class Discount : Script<Shop.DiscountContext, decimal>
-            {
-                protected override decimal Run() => 0m;
-            }
-            """);
+        using var workspace = new Workspace().Build(new ScriptClass("Shop.Scripts.Discount"));
+        var path = workspace.Write("discount.cs", Discount);
 
         var result = workspace.Run();
 
-        Assert.Equal($"{path}(3,15): error SBT007: The script class 'Shop.Scripts.Discount' {NotInAssembly}", result.Lines[0]);
+        Assert.Equal($"{path}(1,15): error SBT007: The script class 'Discount' {NotInAssembly}", result.Lines[0]);
     }
 
     [Fact]
@@ -130,10 +123,67 @@ public class ReportTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.StartsWith(
-            $"{path}(1,15): error SBT007: The types of the script class 'Discount' could not be loaded from 'Shop.Scripts.dll': ",
+            $"{path}(1,15): error SBT007: The types of the script class 'Discount' could not be loaded, because an assembly that " +
+            "'Shop.Scripts.dll' depends on is missing: the dependencies of 'Shop.Scripts.dll' must be in the same folder as it (",
             result.Lines[0],
             StringComparison.Ordinal);
         Assert.Contains("'Shop, Version=", result.Lines[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SBT011_a_file_that_is_not_UTF8()
+    {
+        using var workspace = new Workspace().Build(new ScriptClass("Note", Result: "string"));
+        var path = Path.Combine(workspace.Input, "note.cs");
+
+        // "Caf\xE9" is the Latin-1 encoding of a word with an accented letter: not valid UTF-8.
+        byte[] head = [.. "partial class Note : Script<Shop.DiscountContext, string>\n{\n    protected override string Run() => \"Caf"u8];
+        File.WriteAllBytes(path, [.. head, 0xE9, .. "\";\n}\n"u8]);
+
+        var result = workspace.Run();
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(
+            [
+                $"{path}(3,44): error SBT011: The file is not valid UTF-8: save it as UTF-8",
+                $"1 script(s): 1 failed. Nothing was written to '{workspace.Output}'.",
+            ],
+            result.Lines);
+    }
+
+    [Fact]
+    public void A_file_with_a_byte_order_mark_is_UTF8()
+    {
+        using var workspace = new Workspace().Build(new ScriptClass("Discount"));
+        File.WriteAllBytes(Path.Combine(workspace.Input, "discount.cs"), [0xEF, 0xBB, 0xBF, .. System.Text.Encoding.UTF8.GetBytes(Discount)]);
+
+        Assert.Equal(0, workspace.Run().ExitCode);
+    }
+
+    [Fact]
+    public void A_source_that_cannot_be_read_is_one_error_line()
+    {
+        using var workspace = new Workspace().Build(new ScriptClass("Discount"), new ScriptClass("Surcharge"));
+        workspace.Write("discount.cs", Discount);
+        var locked = workspace.Write("surcharge.cs", Discount.Replace("Discount", "Surcharge", StringComparison.Ordinal));
+
+        ToolResult result;
+        using (new FileStream(locked, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            result = workspace.Run();
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            // Only Windows refuses to open a file that another handle holds without sharing.
+            return;
+        }
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(2, result.Lines.Length);
+        Assert.StartsWith($"{locked}: error: The file could not be read: ", result.Lines[0], StringComparison.Ordinal);
+        Assert.Equal($"2 script(s): 1 failed. Nothing was written to '{workspace.Output}'.", result.Lines[1]);
+        Assert.Equal("", result.Error);
     }
 
     [Fact]

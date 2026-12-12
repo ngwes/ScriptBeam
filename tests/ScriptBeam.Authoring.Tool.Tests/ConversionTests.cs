@@ -140,7 +140,7 @@ public class ConversionTests
     }
 
     [Fact]
-    public void Using_directives_come_from_the_file_and_from_the_enclosing_namespaces_from_the_outside_in()
+    public void Using_directives_are_kept_one_per_line_without_duplicates_and_without_the_namespace_of_the_base_classes()
     {
         var script = Convert("""
             using Shop;
@@ -149,27 +149,12 @@ public class ConversionTests
             using Money = System.Decimal;
             using static System.Math;
             using Shop;
+            using   System . Text ;
+            using Rates = System.Collections.Generic.Dictionary<string,decimal>;
 
-            namespace Shop.Scripts
+            partial class Discount : Script<DiscountContext, decimal>
             {
-                using System.Globalization;
-                using   System . Text ;
-                using Rates = System.Collections.Generic.Dictionary<string,decimal>;
-
-                namespace Seasonal
-                {
-                    using Shop.Pricing;
-
-                    partial class Discount : Script<DiscountContext, decimal>
-                    {
-                        protected override decimal Run() => Round(Order.Total * 0.10m, 2);
-                    }
-                }
-            }
-
-            namespace Shop.Other
-            {
-                using System.IO;
+                protected override decimal Run() => Round(Order.Total * 0.10m, 2);
             }
             """);
 
@@ -179,37 +164,9 @@ public class ConversionTests
             using System.Text;
             using Money = System.Decimal;
             using static System.Math;
-            using System.Globalization;
             using Rates = System.Collections.Generic.Dictionary<string, decimal>;
-            using Shop.Pricing;
 
             return Round(Order.Total * 0.10m, 2);
-
-            """), script);
-    }
-
-    [Fact]
-    public void Using_directives_of_a_file_scoped_namespace_are_kept()
-    {
-        var script = Convert("""
-            using Shop;
-
-            namespace Shop.Scripts;
-
-            using System.Text;
-
-            partial class Discount : Script<DiscountContext, decimal>
-            {
-                protected override decimal Run() => 0m;
-            }
-            """);
-
-        Assert.Equal(Lf($$"""
-            {{Header}}
-            using Shop;
-            using System.Text;
-
-            return 0m;
 
             """), script);
     }
@@ -662,17 +619,168 @@ public class ConversionTests
     }
 
     [Theory]
-    [InlineData("partial class Discount : Script<DiscountContext, decimal> { protected override decimal Run() => 0m; }", "Discount", 1)]
-    [InlineData("namespace Shop.Scripts;\n\npartial class Discount : Script<DiscountContext, decimal> { protected override decimal Run() => 0m; }", "Shop.Scripts.Discount", 3)]
-    [InlineData("namespace Shop { namespace Scripts.Seasonal {\n partial class Discount : ScriptBeam.Authoring.Script<DiscountContext, decimal> { protected override decimal Run() => 0m; } } }", "Shop.Scripts.Seasonal.Discount", 2)]
-    [InlineData("partial class Discount : global::ScriptBeam.Authoring.AsyncScript<DiscountContext, decimal> { protected override Task<decimal> Run() => Task.FromResult(0m); }", "Discount", 1)]
-    public void The_class_is_known_by_its_full_name_and_its_line(string source, string fullName, int line)
+    [InlineData("partial class Discount : Script<DiscountContext, decimal> { protected override decimal Run() => 0m; }", 1, 15)]
+    [InlineData("using Shop;\n\npartial class Discount : ScriptBeam.Authoring.Script<DiscountContext, decimal> { protected override decimal Run() => 0m; }", 3, 15)]
+    [InlineData("partial  class   Discount : global::ScriptBeam.Authoring.AsyncScript<DiscountContext, decimal> { protected override async Task<decimal> Run() => 0m; }", 1, 18)]
+    public void The_class_is_known_by_its_name_and_its_position(string source, int line, int column)
     {
         var (script, problems) = ScriptFile.Parse(source, "discount.cs", "discount.cs");
 
         Assert.Empty(problems);
-        Assert.Equal(fullName, script!.ClassFullName);
-        Assert.Equal(line, script.ClassLine);
+        Assert.Equal("Discount", script!.ClassName);
+        Assert.Equal((line, column), (script.ClassLine, script.ClassColumn));
+    }
+
+    [Fact]
+    public void Every_copied_line_keeps_its_own_line_break()
+    {
+        var script = ConvertExactly(
+            "using Shop;\r\n" +
+            "\r\n" +
+            "partial class Note : Script<DiscountContext, string>\r\n" +
+            "{\r\n" +
+            "    protected override string Run()\r\n" +
+            "    {\r\n" +
+            "        var text = @\"first\n" +
+            "second\r\n" +
+            "third\";\n" +
+            "\n" +
+            "        return text;\r\n" +
+            "    }\r\n" +
+            "}\r\n");
+
+        Assert.Equal(
+            Header + "\r\n" +
+            "using Shop;\r\n" +
+            "\r\n" +
+            "var text = @\"first\n" +
+            "second\r\n" +
+            "third\";\n" +
+            "\n" +
+            "return text;\r\n",
+            script);
+    }
+
+    [Fact]
+    public void Lines_the_tool_adds_take_the_line_break_of_the_first_line_of_the_file()
+    {
+        var script = ConvertExactly(
+            "using Shop;\n" +
+            "using System.Text;\r\n" +
+            "\r\n" +
+            "partial class Discount : Script<DiscountContext, decimal>\r\n" +
+            "{\r\n" +
+            "    protected override decimal Run() => 0m;\r\n" +
+            "}\r\n");
+
+        Assert.Equal(
+            Header + "\n" +
+            "using Shop;\n" +
+            "using System.Text;\n" +
+            "\n" +
+            "return 0m;\r\n",
+            script);
+    }
+
+    [Fact]
+    public void A_file_without_line_breaks_gives_a_script_with_LF()
+    {
+        var script = ConvertExactly("partial class Discount : Script<DiscountContext, decimal> { protected override decimal Run() => 0m; }");
+
+        Assert.Equal(Header + "\nreturn 0m;\n", script);
+    }
+
+    [Fact]
+    public void Comments_around_an_expression_body_are_kept()
+    {
+        var script = Convert("""
+            partial class Discount : Script<DiscountContext, decimal>
+            {
+                protected override decimal Run() => // half of the total
+                    // before any rounding
+                    Order.Total / 2m; // rounded later
+            }
+            """);
+
+        Assert.Equal(Lf($$"""
+            {{Header}}
+            // half of the total
+            // before any rounding
+            return Order.Total / 2m; // rounded later
+
+            """), script);
+    }
+
+    [Fact]
+    public void A_block_comment_before_an_expression_body_keeps_its_shape()
+    {
+        var script = Convert("""
+            partial class Discount : Script<DiscountContext, decimal>
+            {
+                protected override decimal Run() =>
+                    /* half of the total,
+                     * before rounding */ Order.Total
+                        / 2m /* exact */;
+            }
+            """);
+
+        Assert.Equal(Lf($$"""
+            {{Header}}
+            /* half of the total,
+             * before rounding */
+            return Order.Total
+                / 2m; /* exact */
+
+            """), script);
+    }
+
+    [Fact]
+    public void A_throw_expression_body_becomes_a_throw_statement()
+    {
+        var script = Convert("""
+            partial class Discount : Script<DiscountContext, decimal>
+            {
+                protected override decimal Run() => throw new InvalidOperationException("not available");
+            }
+            """);
+
+        Assert.Equal(Lf($$"""
+            {{Header}}
+            throw new InvalidOperationException("not available");
+
+            """), script);
+    }
+
+    [Fact]
+    public void Directives_at_the_start_of_a_line_do_not_stop_the_dedent()
+    {
+        var script = Convert("""
+            partial class Discount : Script<DiscountContext, decimal>
+            {
+                protected override decimal Run()
+                {
+            #region rate
+                    var rate = 0.10m;
+            #endregion
+            #pragma warning disable CS0219
+                    var unused = 1;
+                    #nullable enable
+                    return Order.Total * rate;
+                }
+            }
+            """);
+
+        Assert.Equal(Lf($$"""
+            {{Header}}
+            #region rate
+            var rate = 0.10m;
+            #endregion
+            #pragma warning disable CS0219
+            var unused = 1;
+            #nullable enable
+            return Order.Total * rate;
+
+            """), script);
     }
 
     [Fact]
@@ -700,6 +808,14 @@ public class ConversionTests
     internal static string Convert(string source, string newLine = "\n")
     {
         var (script, problems) = ScriptFile.Parse(source.ReplaceLineEndings(newLine), "discount.cs", "discount.cs");
+        Assert.Empty(problems);
+        return script!.Text;
+    }
+
+    // The source is taken exactly as given, line breaks included.
+    internal static string ConvertExactly(string source)
+    {
+        var (script, problems) = ScriptFile.Parse(source, "discount.cs", "discount.cs");
         Assert.Empty(problems);
         return script!.Text;
     }

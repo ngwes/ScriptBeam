@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -19,7 +20,8 @@ internal sealed record Problem(string Code, string Message, int Line, int Column
 /// <remarks>
 /// The script is what is left when the class is taken away: the <c>using</c> directives of the file, then the body
 /// of the <c>Run</c> method without the indentation of the class and the method. The file is parsed with the
-/// compiler, never edited as plain text.
+/// compiler, never edited as plain text. Every copied line keeps its own line break; the lines the tool adds take
+/// the line break of the first line of the file.
 /// </remarks>
 internal sealed class ScriptFile
 {
@@ -30,19 +32,32 @@ internal sealed class ScriptFile
 
     private static readonly CSharpParseOptions ParseOptions = new(LanguageVersion.Latest);
 
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    // A script is compiled without the symbols of the project, so these could make it mean something else.
+    private static readonly HashSet<SyntaxKind> ConditionalDirectives =
+    [
+        SyntaxKind.DefineDirectiveTrivia,
+        SyntaxKind.UndefDirectiveTrivia,
+        SyntaxKind.IfDirectiveTrivia,
+        SyntaxKind.ElifDirectiveTrivia,
+        SyntaxKind.ElseDirectiveTrivia,
+        SyntaxKind.EndIfDirectiveTrivia,
+    ];
+
     private readonly IReadOnlyList<Origin?> origins;
 
-    private ScriptFile(string classFullName, int classLine, int classColumn, string text, IReadOnlyList<Origin?> origins)
+    private ScriptFile(string className, int classLine, int classColumn, string text, IReadOnlyList<Origin?> origins)
     {
-        ClassFullName = classFullName;
+        ClassName = className;
         ClassLine = classLine;
         ClassColumn = classColumn;
         Text = text;
         this.origins = origins;
     }
 
-    /// <summary>The full name of the script class, as the compiled assembly knows it.</summary>
-    public string ClassFullName { get; }
+    /// <summary>The name of the script class, which is outside any namespace.</summary>
+    public string ClassName { get; }
 
     /// <summary>The line of the name of the class in the source file, starting at 1.</summary>
     public int ClassLine { get; }
@@ -62,14 +77,32 @@ internal sealed class ScriptFile
     /// <returns>The line and column in the source file, both starting at 1.</returns>
     public (int Line, int Column) ToSource(int line, int column) =>
         line >= 1 && line <= origins.Count && origins[line - 1] is { } origin
-            ? (origin.SourceLine + 1, Math.Max(1, column + origin.ColumnShift))
+            ? origin.ToSource(column - 1)
             : (ClassLine, ClassColumn);
 
     /// <summary>Reads a source file. Returns the script, or the problems that prevent generating it.</summary>
     /// <param name="path">The path of the <c>.cs</c> file.</param>
     /// <param name="displayPath">The path to name in the header of the generated script.</param>
-    public static (ScriptFile? Script, IReadOnlyList<Problem> Problems) Read(string path, string displayPath) =>
-        Parse(File.ReadAllText(path), path, displayPath);
+    /// <exception cref="IOException">The file could not be read.</exception>
+    /// <exception cref="UnauthorizedAccessException">The file could not be read.</exception>
+    public static (ScriptFile? Script, IReadOnlyList<Problem> Problems) Read(string path, string displayPath)
+    {
+        var bytes = File.ReadAllBytes(path);
+        if (bytes.AsSpan().StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]))
+        {
+            bytes = bytes[3..];
+        }
+
+        try
+        {
+            return Parse(StrictUtf8.GetString(bytes), path, displayPath);
+        }
+        catch (DecoderFallbackException exception)
+        {
+            var (line, column) = PositionOf(bytes, exception.Index);
+            return (null, [new Problem("SBT011", "The file is not valid UTF-8: save it as UTF-8", line, column)]);
+        }
+    }
 
     /// <summary>Reads the text of a source file. Returns the script, or the problems that prevent generating it.</summary>
     /// <param name="content">The text of the <c>.cs</c> file.</param>
@@ -89,7 +122,18 @@ internal sealed class ScriptFile
             return (null, problems);
         }
 
-        var classes = root.DescendantNodes().OfType<ClassDeclarationSyntax>().Where(DerivesFromScript).ToList();
+        problems.AddRange(root.DescendantTrivia()
+            .Where(trivia => ConditionalDirectives.Contains(trivia.Kind()))
+            .Select(trivia => (DirectiveTriviaSyntax)trivia.GetStructure()!)
+            .Select(directive => At(directive.GetLocation(), "SBT009",
+                $"'#{directive.DirectiveNameToken.Text}' is not allowed: a script is compiled without the conditional compilation " +
+                "symbols of the project, so the script could mean something other than the class")));
+        if (problems.Count > 0)
+        {
+            return (null, problems);
+        }
+
+        var classes = root.DescendantNodes().OfType<ClassDeclarationSyntax>().Where(declaration => BaseName(declaration) is not null).ToList();
         if (classes.Count == 0)
         {
             return (null, [new Problem("SBT001",
@@ -97,6 +141,7 @@ internal sealed class ScriptFile
         }
 
         var declaration = classes[0];
+        var name = declaration.Identifier.ValueText;
         foreach (var extra in classes.Skip(1))
         {
             problems.Add(At(extra.Identifier.GetLocation(), "SBT002",
@@ -106,7 +151,14 @@ internal sealed class ScriptFile
         if (declaration.Parent is TypeDeclarationSyntax || declaration.TypeParameterList is not null)
         {
             problems.Add(At(declaration.Identifier.GetLocation(), "SBT003",
-                $"The script class '{declaration.Identifier.ValueText}' must be a top-level, non-generic class"));
+                $"The script class '{name}' must be a top-level, non-generic class"));
+        }
+
+        if (declaration.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().Any())
+        {
+            problems.Add(At(declaration.Identifier.GetLocation(), "SBT010",
+                $"The script class '{name}' is declared in a namespace: a script has no namespace, so a name could mean something else in it. " +
+                "Declare the class outside any namespace"));
         }
 
         MethodDeclarationSyntax? run = null;
@@ -127,7 +179,7 @@ internal sealed class ScriptFile
         if (run is null || (run.Body is null && run.ExpressionBody is null))
         {
             problems.Add(At(declaration.Identifier.GetLocation(), "SBT005",
-                $"The script class '{declaration.Identifier.ValueText}' has no Run method with a body"));
+                $"The script class '{name}' has no Run method with a body"));
         }
         else
         {
@@ -136,6 +188,13 @@ internal sealed class ScriptFile
                 problems.Add(At(self.GetLocation(), "SBT006",
                     $"'{self}' has no meaning in a script: use the members of the context by name"));
             }
+
+            if (BaseName(declaration) == "AsyncScript" && !run.Modifiers.Any(SyntaxKind.AsyncKeyword))
+            {
+                problems.Add(At(run.Identifier.GetLocation(), "SBT012",
+                    "Run must be async in an AsyncScript: make Run async and await the task, because the body of a script " +
+                    "returns the result, not a task"));
+            }
         }
 
         if (problems.Count > 0)
@@ -143,54 +202,45 @@ internal sealed class ScriptFile
             return (null, problems);
         }
 
-        var lines = new List<string>();
-        var lineOrigins = new List<Origin?>();
-
-        lines.Add($"{HeaderStart}{displayPath}: edit that file, not this one. </auto-generated>");
-        lineOrigins.Add(null);
-
-        var namespaces = declaration.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().Reverse().ToList();
-        var usings = UsingLines(root.Usings.Concat(namespaces.SelectMany(scope => scope.Usings)));
-        foreach (var (line, origin) in usings)
+        var lines = new List<ScriptLine>
         {
-            lines.Add(line);
-            lineOrigins.Add(origin);
-        }
+            new($"{HeaderStart}{displayPath}: edit that file, not this one. </auto-generated>", null, null),
+        };
 
+        var usings = UsingLines(root.Usings);
+        lines.AddRange(usings);
         if (usings.Count > 0)
         {
-            lines.Add("");
-            lineOrigins.Add(null);
+            lines.Add(new ScriptLine("", null, null));
         }
 
         var body = run!.Body is { } block
             ? BodyLines(text, root, block.OpenBraceToken.Span.End, block.CloseBraceToken.SpanStart, prefix: "", suffix: "", indent: "")
-            : BodyLines(text, root, run.ExpressionBody!.Expression.SpanStart, run.ExpressionBody.Expression.Span.End, prefix: "return ", suffix: ";", indent: "    ");
-        foreach (var (line, origin) in body)
+            : ExpressionLines(text, root, run);
+        for (var index = 0; index < body.Count; index++)
         {
-            lines.Add(line);
-            lineOrigins.Add(origin);
+            // A line that the tool split off a source line has no line break of its own.
+            var (line, origin, sourceLine) = body[index];
+            var split = index + 1 < body.Count && body[index + 1].SourceLine == sourceLine;
+            lines.Add(new ScriptLine(line, origin, split ? null : LineBreak(text, sourceLine)));
         }
 
-        var newLine = content.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-        var fullName = string.Join(".", namespaces
-            .Select(scope => scope.Name.NormalizeWhitespace().ToString())
-            .Append(declaration.Identifier.ValueText));
+        var defaultBreak = text.Lines.Count > 0 ? LineBreak(text, 0) ?? "\n" : "\n";
+        var script = new StringBuilder();
+        foreach (var line in lines)
+        {
+            script.Append(line.Text).Append(line.Break ?? defaultBreak);
+        }
+
         var classPosition = declaration.Identifier.GetLocation().GetLineSpan().StartLinePosition;
-        var script = new ScriptFile(
-            fullName,
-            classPosition.Line + 1,
-            classPosition.Character + 1,
-            string.Join(newLine, lines) + newLine,
-            lineOrigins);
-        return (script, problems);
+        return (new ScriptFile(name, classPosition.Line + 1, classPosition.Character + 1, script.ToString(), lines.Select(line => line.Origin).ToList()), problems);
     }
 
     /// <summary>
-    /// The class whose first base type is named <c>Script</c> or <c>AsyncScript</c> with two type arguments, however
-    /// the name is qualified.
+    /// <c>Script</c> or <c>AsyncScript</c> when the first base type of the class has that name and two type
+    /// arguments, however the name is qualified; otherwise null.
     /// </summary>
-    private static bool DerivesFromScript(ClassDeclarationSyntax declaration)
+    private static string? BaseName(ClassDeclarationSyntax declaration)
     {
         var name = declaration.BaseList?.Types.FirstOrDefault()?.Type switch
         {
@@ -200,37 +250,112 @@ internal sealed class ScriptFile
             _ => null,
         };
 
-        return name is { Identifier.ValueText: "Script" or "AsyncScript", TypeArgumentList.Arguments.Count: 2 };
+        return name is { Identifier.ValueText: "Script" or "AsyncScript", TypeArgumentList.Arguments.Count: 2 } ? name.Identifier.ValueText : null;
     }
 
     /// <summary>
     /// The <c>using</c> directives, one line each, without duplicates and without the namespace of the base classes,
     /// which only the class needs. A <c>global using</c> becomes a plain <c>using</c>, the only kind a script has.
+    /// Every token of a line maps back to the same token in the source file, wherever the directive puts it.
     /// </summary>
-    private static List<(string Line, Origin Origin)> UsingLines(IEnumerable<UsingDirectiveSyntax> directives)
+    private static List<ScriptLine> UsingLines(IEnumerable<UsingDirectiveSyntax> directives)
     {
-        var result = new List<(string, Origin)>();
+        var result = new List<ScriptLine>();
         var written = new HashSet<string>(StringComparer.Ordinal);
         foreach (var directive in directives)
         {
             var isStatic = !directive.StaticKeyword.IsKind(SyntaxKind.None);
-            var name = directive.NamespaceOrType.NormalizeWhitespace().ToString();
+            var normalized = directive.NamespaceOrType.NormalizeWhitespace();
+            var name = normalized.ToString();
             if (directive.Alias is null && !isStatic && name is AuthoringNamespace or "global::" + AuthoringNamespace)
             {
                 continue;
             }
 
-            var beforeName = "using " + (isStatic ? "static " : "") + (directive.Alias is null ? "" : directive.Alias.Name.Identifier.Text + " = ");
-            var line = beforeName + name + ";";
-            if (written.Add(line))
+            var line = new StringBuilder();
+            var segments = new List<Segment>();
+            void Append(SyntaxToken token, string written)
             {
-                // Errors in a using directive are about its name: columns are mapped so that the names line up.
-                var position = directive.NamespaceOrType.GetLocation().GetLineSpan().StartLinePosition;
-                result.Add((line, new Origin(position.Line, position.Character - beforeName.Length)));
+                segments.Add(Segment.Of(token, line.Length));
+                line.Append(written);
+            }
+
+            Append(directive.UsingKeyword, "using ");
+            if (isStatic)
+            {
+                Append(directive.StaticKeyword, "static ");
+            }
+
+            if (directive.Alias is { } alias)
+            {
+                Append(alias.Name.Identifier, alias.Name.Identifier.Text + " ");
+                Append(alias.EqualsToken, "= ");
+            }
+
+            var nameStart = line.Length;
+            foreach (var (original, copy) in directive.NamespaceOrType.DescendantTokens().Zip(normalized.DescendantTokens()))
+            {
+                segments.Add(Segment.Of(original, nameStart + copy.SpanStart - normalized.SpanStart));
+            }
+
+            line.Append(name);
+            Append(directive.SemicolonToken, ";");
+
+            if (written.Add(line.ToString()))
+            {
+                result.Add(new ScriptLine(line.ToString(), new Origin(segments), null));
             }
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// The expression of an expression-bodied method as a statement: <c>return</c> and the expression, or the throw
+    /// expression as it is. Comments before the expression go on lines of their own; a trailing comment stays after
+    /// the semicolon.
+    /// </summary>
+    private static List<BodyLine> ExpressionLines(SourceText text, SyntaxNode root, MethodDeclarationSyntax run)
+    {
+        var expression = run.ExpressionBody!.Expression;
+        var result = new List<BodyLine>();
+        foreach (var comment in run.ExpressionBody.ArrowToken.TrailingTrivia.Concat(expression.GetFirstToken().LeadingTrivia).Where(IsComment))
+        {
+            result.AddRange(CommentLines(text, comment));
+        }
+
+        var trailing = expression.GetLastToken().TrailingTrivia.Concat(run.SemicolonToken.TrailingTrivia).Where(IsComment).ToList();
+        var onOneLine = trailing.Where(comment => !SpansLines(text, comment)).ToList();
+        var suffix = ";" + string.Concat(onOneLine.Select(comment => " " + comment));
+        var prefix = expression is ThrowExpressionSyntax ? "" : "return ";
+        result.AddRange(BodyLines(text, root, expression.SpanStart, expression.Span.End, prefix, suffix, indent: "    "));
+
+        foreach (var comment in trailing.Except(onOneLine))
+        {
+            result.AddRange(CommentLines(text, comment));
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// The lines of a comment. The lines after the first lose as much of their indentation as the column the comment
+    /// starts at, so that they keep their place relative to the first.
+    /// </summary>
+    private static IEnumerable<BodyLine> CommentLines(SourceText text, SyntaxTrivia comment)
+    {
+        var span = comment.Span;
+        var first = text.Lines.GetLineFromPosition(span.Start);
+        var startColumn = span.Start - first.Start;
+        var last = text.Lines.GetLineFromPosition(span.End).LineNumber;
+        for (var number = first.LineNumber; number <= last; number++)
+        {
+            var line = text.Lines[number];
+            var piece = text.ToString(TextSpan.FromBounds(Math.Max(line.Start, span.Start), Math.Min(line.End, span.End)));
+            var removed = number == first.LineNumber ? 0 : Math.Min(startColumn, piece.Length - piece.TrimStart().Length);
+            var column = number == first.LineNumber ? startColumn : removed;
+            yield return new BodyLine(piece[removed..].TrimEnd(), Origin.At(0, number, column), number);
+        }
     }
 
     /// <summary>
@@ -247,10 +372,9 @@ internal sealed class ScriptFile
     /// <remarks>
     /// A line that begins inside a string literal spanning several lines is copied as it is, because its leading
     /// white space is part of the string; trailing white space is trimmed only from lines that do not end inside such
-    /// a string.
+    /// a string. Preprocessor directives, which may start at any column, do not count for the shared indentation.
     /// </remarks>
-    private static List<(string Line, Origin Origin)> BodyLines(
-        SourceText text, SyntaxNode root, int start, int end, string prefix, string suffix, string indent)
+    private static List<BodyLine> BodyLines(SourceText text, SyntaxNode root, int start, int end, string prefix, string suffix, string indent)
     {
         var pieces = new List<Piece>();
         var firstLine = text.Lines.GetLineFromPosition(start).LineNumber;
@@ -260,15 +384,14 @@ internal sealed class ScriptFile
             var line = text.Lines[number];
             var from = Math.Max(line.Start, start);
             var to = Math.Max(from, Math.Min(line.End, end));
+            var piece = text.ToString(TextSpan.FromBounds(from, to));
 
             // The first line of the region begins after the opening brace or the arrow, never at a line start.
             var whole = number > firstLine;
-            pieces.Add(new Piece(
-                text.ToString(TextSpan.FromBounds(from, to)),
-                number,
-                from - line.Start,
-                whole,
-                InString: whole && BeginsInString(root, from)));
+            var inString = whole && BeginsInString(root, from);
+            var content = from + piece.Length - piece.TrimStart().Length;
+            var directive = whole && !inString && content < to && root.FindTrivia(content).IsDirective;
+            pieces.Add(new Piece(piece, number, from - line.Start, whole, inString, directive));
         }
 
         // What follows the opening brace and what precedes the closing one, when there is nothing there.
@@ -283,41 +406,40 @@ internal sealed class ScriptFile
         }
 
         string? shared = null;
-        foreach (var piece in pieces.Where(piece => piece.Whole && !piece.InString && !string.IsNullOrWhiteSpace(piece.Text)))
+        foreach (var piece in pieces.Where(piece => piece.Whole && !piece.InString && !piece.Directive && !string.IsNullOrWhiteSpace(piece.Text)))
         {
-            var leading = piece.Text[..(piece.Text.Length - piece.Text.TrimStart().Length)];
-            shared = shared is null ? leading : CommonPrefix(shared, leading);
+            shared = shared is null ? Leading(piece.Text) : CommonPrefix(shared, Leading(piece.Text));
         }
 
         shared ??= "";
 
-        var result = new List<(string, Origin)>();
+        var result = new List<BodyLine>();
         for (var index = 0; index < pieces.Count; index++)
         {
             var piece = pieces[index];
             string line;
-            int shift;
+            Origin origin;
             if (piece.InString)
             {
-                (line, shift) = (piece.Text, 0);
+                (line, origin) = (piece.Text, Origin.At(0, piece.Line, 0));
             }
             else if (string.IsNullOrWhiteSpace(piece.Text))
             {
-                (line, shift) = ("", 0);
+                (line, origin) = ("", Origin.At(0, piece.Line, 0));
+            }
+            else if (piece.Directive)
+            {
+                var removed = piece.Text.StartsWith(shared, StringComparison.Ordinal) ? shared.Length : Leading(piece.Text).Length;
+                (line, origin) = (piece.Text[removed..], Origin.At(0, piece.Line, removed));
             }
             else if (piece.Whole)
             {
-                (line, shift) = (indent + piece.Text[shared.Length..], shared.Length - indent.Length);
+                (line, origin) = (indent + piece.Text[shared.Length..], Origin.At(indent.Length, piece.Line, shared.Length));
             }
             else
             {
-                var trimmed = piece.Text.TrimStart();
-                (line, shift) = (trimmed, piece.Column + piece.Text.Length - trimmed.Length);
-            }
-
-            if (index == 0)
-            {
-                (line, shift) = (prefix + line, shift - prefix.Length);
+                var leading = Leading(piece.Text).Length;
+                (line, origin) = (prefix + piece.Text[leading..], Origin.At(prefix.Length, piece.Line, piece.Column + leading));
             }
 
             var endsInString = index + 1 < pieces.Count && pieces[index + 1].InString;
@@ -331,7 +453,7 @@ internal sealed class ScriptFile
                 line += suffix;
             }
 
-            result.Add((line, new Origin(piece.Line, shift)));
+            result.Add(new BodyLine(line, origin, piece.Line));
         }
 
         return result;
@@ -355,6 +477,21 @@ internal sealed class ScriptFile
             .Any(interpolated => interpolated.SpanStart < position && position < interpolated.Span.End) == true;
     }
 
+    private static bool IsComment(SyntaxTrivia trivia) =>
+        trivia.IsKind(SyntaxKind.SingleLineCommentTrivia) || trivia.IsKind(SyntaxKind.MultiLineCommentTrivia);
+
+    private static bool SpansLines(SourceText text, SyntaxTrivia trivia) =>
+        text.Lines.GetLineFromPosition(trivia.Span.Start).LineNumber != text.Lines.GetLineFromPosition(trivia.Span.End).LineNumber;
+
+    // The line break at the end of a line of the source file, or null when the line has none.
+    private static string? LineBreak(SourceText text, int line)
+    {
+        var span = text.Lines[line];
+        return span.EndIncludingLineBreak > span.End ? text.ToString(TextSpan.FromBounds(span.End, span.EndIncludingLineBreak)) : null;
+    }
+
+    private static string Leading(string text) => text[..(text.Length - text.TrimStart().Length)];
+
     private static string CommonPrefix(string left, string right)
     {
         var length = 0;
@@ -372,16 +509,78 @@ internal sealed class ScriptFile
         return new Problem(code, message, position.Line + 1, position.Character + 1);
     }
 
+    // The 1-based line and column of a byte of a UTF-8 file, counting characters up to the byte.
+    private static (int Line, int Column) PositionOf(byte[] bytes, int index)
+    {
+        if (index < 0 || index > bytes.Length)
+        {
+            return (1, 1);
+        }
+
+        var before = bytes.AsSpan(0, index);
+        var lineStart = before.LastIndexOf((byte)'\n') + 1;
+        var line = before.Count((byte)'\n') + 1;
+        return (line, Encoding.UTF8.GetCharCount(before[lineStart..]) + 1);
+    }
+
+    /// <summary>A line of the generated script.</summary>
+    /// <param name="Text">The text of the line.</param>
+    /// <param name="Origin">Where it comes from in the source file, when it comes from there.</param>
+    /// <param name="Break">The line break after it, or null for the line break of the first line of the file.</param>
+    private sealed record ScriptLine(string Text, Origin? Origin, string? Break);
+
+    /// <summary>A line of the generated script made from the body of <c>Run</c>.</summary>
+    /// <param name="Text">The text of the line.</param>
+    /// <param name="Origin">Where it comes from in the source file.</param>
+    /// <param name="SourceLine">The line of the source file it comes from, starting at 0.</param>
+    private sealed record BodyLine(string Text, Origin Origin, int SourceLine);
+
     /// <summary>The part of one line of the source file that lies in a region.</summary>
     /// <param name="Text">The text of the part.</param>
     /// <param name="Line">The line in the source file, starting at 0.</param>
     /// <param name="Column">The column where the part starts, starting at 0.</param>
     /// <param name="Whole">Whether the part starts at the beginning of its line.</param>
     /// <param name="InString">Whether the line begins inside a string literal.</param>
-    private readonly record struct Piece(string Text, int Line, int Column, bool Whole, bool InString);
+    /// <param name="Directive">Whether the line is a preprocessor directive.</param>
+    private readonly record struct Piece(string Text, int Line, int Column, bool Whole, bool InString, bool Directive);
 
-    /// <summary>Where a line of the generated script comes from.</summary>
+    /// <summary>
+    /// A run of columns of a line of the script that comes from one place of the source file.
+    /// </summary>
+    /// <param name="ScriptColumn">The first column of the run in the script line, starting at 0.</param>
     /// <param name="SourceLine">The line in the source file, starting at 0.</param>
-    /// <param name="ColumnShift">What to add to a column of the script line to get the column in the source line.</param>
-    private readonly record struct Origin(int SourceLine, int ColumnShift);
+    /// <param name="SourceColumn">The column in the source line that the first column of the run comes from, starting at 0.</param>
+    /// <param name="Length">How many columns after the first still map one to one, at most.</param>
+    private readonly record struct Segment(int ScriptColumn, int SourceLine, int SourceColumn, int Length)
+    {
+        // A token maps character by character, never past its last character.
+        public static Segment Of(SyntaxToken token, int scriptColumn)
+        {
+            var position = token.GetLocation().GetLineSpan().StartLinePosition;
+            return new Segment(scriptColumn, position.Line, position.Character, Math.Max(0, token.Span.Length - 1));
+        }
+    }
+
+    /// <summary>Where a line of the generated script comes from: its runs of columns, in order.</summary>
+    private sealed class Origin(IReadOnlyList<Segment> segments)
+    {
+        public static Origin At(int scriptColumn, int sourceLine, int sourceColumn) =>
+            new([new Segment(scriptColumn, sourceLine, sourceColumn, int.MaxValue)]);
+
+        /// <summary>The 1-based line and column in the source file of a 0-based column of the script line.</summary>
+        public (int Line, int Column) ToSource(int column)
+        {
+            var segment = segments[0];
+            foreach (var candidate in segments)
+            {
+                if (candidate.ScriptColumn <= column)
+                {
+                    segment = candidate;
+                }
+            }
+
+            var offset = Math.Clamp(column - segment.ScriptColumn, 0, segment.Length);
+            return (segment.SourceLine + 1, segment.SourceColumn + offset + 1);
+        }
+    }
 }

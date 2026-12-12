@@ -94,7 +94,18 @@ internal static class CommandLineTool
     /// <summary>Generates and checks one script. Returns its text, or null after writing its problems.</summary>
     private static string? Generate(ScriptChecker checker, string path, string relative, string target, TextWriter output)
     {
-        var (script, problems) = ScriptFile.Read(path, relative);
+        ScriptFile? script;
+        IReadOnlyList<Problem> problems;
+        try
+        {
+            (script, problems) = ScriptFile.Read(path, relative);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            output.WriteLine($"{path}: error: The file could not be read: {exception.Message}");
+            return null;
+        }
+
         foreach (var problem in problems)
         {
             Report(output, path, problem.Line, problem.Column, problem.Code, problem.Message);
@@ -105,7 +116,7 @@ internal static class CommandLineTool
             return null;
         }
 
-        if (checker.TypesOf(script.ClassFullName, out var typeProblem) is not { } types)
+        if (checker.TypesOf(script.ClassName, out var typeProblem) is not { } types)
         {
             Report(output, path, script.ClassLine, script.ClassColumn, "SBT007", typeProblem!);
             return null;

@@ -221,6 +221,87 @@ public class ProblemTests
     }
 
     [Fact]
+    public void SBT009_every_conditional_compilation_directive()
+    {
+        var problems = Problems("""
+            #define FEATURE
+            #undef OTHER
+            using Shop;
+
+            partial class Discount : Script<DiscountContext, decimal>
+            {
+                protected override decimal Run()
+                {
+            #if FEATURE
+                    return 1m;
+            #elif OTHER
+                    return 2m;
+                    #else
+                    return 0m;
+            #endif
+                }
+            }
+            """);
+
+        Assert.Equal(
+            [("SBT009", 1, 1), ("SBT009", 2, 1), ("SBT009", 9, 1), ("SBT009", 11, 1), ("SBT009", 13, 9), ("SBT009", 15, 1)],
+            problems.Select(problem => (problem.Code, problem.Line, problem.Column)));
+        Assert.Equal(
+            "'#if' is not allowed: a script is compiled without the conditional compilation symbols of the project, " +
+            "so the script could mean something other than the class",
+            problems[2].Message);
+    }
+
+    [Fact]
+    public void SBT009_a_symbol_of_the_project()
+    {
+        var problems = Problems("""
+            partial class Discount : Script<DiscountContext, decimal>
+            {
+            #if DEBUG
+                protected override decimal Run() => 1m;
+            #endif
+            }
+            """);
+
+        Assert.Equal([("SBT009", 3, 1), ("SBT009", 5, 1)], problems.Select(problem => (problem.Code, problem.Line, problem.Column)));
+    }
+
+    [Theory]
+    [InlineData("namespace Shop.Scripts;\n\npartial class Discount : Script<DiscountContext, decimal>\n{\n    protected override decimal Run() => 0m;\n}\n", 3, 15)]
+    [InlineData("namespace Shop.Scripts\n{\n    partial class Discount : Script<DiscountContext, decimal>\n    {\n        protected override decimal Run() => 0m;\n    }\n}\n", 3, 19)]
+    public void SBT010_a_script_class_in_a_namespace(string source, int line, int column)
+    {
+        var problems = Problems(source);
+
+        Assert.Equal(
+            [new Problem("SBT010",
+                "The script class 'Discount' is declared in a namespace: a script has no namespace, so a name could mean something else in it. " +
+                "Declare the class outside any namespace",
+                line,
+                column)],
+            problems);
+    }
+
+    [Fact]
+    public void SBT012_an_AsyncScript_whose_Run_is_not_async()
+    {
+        var problems = Problems("""
+            partial class CheckedDiscount : AsyncScript<DiscountContext, decimal>
+            {
+                protected override Task<decimal> Run() => Task.FromResult(Order.Total);
+            }
+            """);
+
+        Assert.Equal(
+            [new Problem("SBT012",
+                "Run must be async in an AsyncScript: make Run async and await the task, because the body of a script returns the result, not a task",
+                3,
+                38)],
+            problems);
+    }
+
+    [Fact]
     public void Problems_of_different_rules_are_all_reported()
     {
         var problems = Problems("""

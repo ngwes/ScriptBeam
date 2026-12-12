@@ -66,15 +66,15 @@ internal sealed class ScriptChecker : IDisposable
     /// The context and result types of a script class, read from the compiled assembly. Returns the types, or the
     /// problem that prevents reading them.
     /// </summary>
-    /// <param name="classFullName">The full name of the script class.</param>
+    /// <param name="className">The name of the script class.</param>
     /// <param name="problem">When no types are returned, why.</param>
-    public (Type Context, Type Result)? TypesOf(string classFullName, out string? problem)
+    public (Type Context, Type Result)? TypesOf(string className, out string? problem)
     {
         problem = null;
         try
         {
             // Throwing, so that a class whose dependencies do not load is not taken for a missing class.
-            var type = scripts.GetType(classFullName, throwOnError: true)!;
+            var type = scripts.GetType(className, throwOnError: true)!;
             if (type.BaseType is { IsGenericType: true } baseType &&
                 BaseClasses.Contains(baseType.GetGenericTypeDefinition().FullName, StringComparer.Ordinal))
             {
@@ -88,11 +88,12 @@ internal sealed class ScriptChecker : IDisposable
         }
         catch (Exception exception) when (exception is IOException or BadImageFormatException)
         {
-            problem = $"The types of the script class '{classFullName}' could not be loaded from '{AssemblyFileName}': {exception.Message}";
+            problem = $"The types of the script class '{className}' could not be loaded, because an assembly that '{AssemblyFileName}' " +
+                $"depends on is missing: the dependencies of '{AssemblyFileName}' must be in the same folder as it ({exception.Message})";
             return null;
         }
 
-        problem = $"The script class '{classFullName}' is not in '{AssemblyFileName}' as a class deriving from " +
+        problem = $"The script class '{className}' is not in '{AssemblyFileName}' as a class deriving from " +
             "Script<TContext, TResult> or AsyncScript<TContext, TResult>: build the project of the scripts, then run the tool again";
         return null;
     }

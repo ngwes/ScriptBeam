@@ -109,20 +109,57 @@ public class OriginMappingTests
     {
         var (path, line) = SingleError("""
             using Shop;
+              using   Shop.Promotions;
 
-            namespace Shop.Scripts
+            partial class Discount : Script<DiscountContext, decimal>
             {
-                using   Shop.Promotions;
-
-                partial class Discount : Script<DiscountContext, decimal>
-                {
-                    protected override decimal Run() => 0m;
-                }
+                protected override decimal Run() => 0m;
             }
-            """, "Shop.Scripts.Discount");
+            """);
 
-        Assert.StartsWith($"{path}(5,18): error CS0234: The type or namespace name 'Promotions' does not exist in the namespace 'Shop'", line, StringComparison.Ordinal);
+        Assert.StartsWith($"{path}(2,16): error CS0234: The type or namespace name 'Promotions' does not exist in the namespace 'Shop'", line, StringComparison.Ordinal);
         Assert.EndsWith(" [the generated script does not compile: discount.csx, line 3]", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_error_in_a_using_directive_written_over_several_lines_points_at_the_token_in_the_source()
+    {
+        var (path, line) = SingleError("""
+            using Map = System.Collections.Generic.Dictionary<
+                string,
+                Shop.Internal.Hidden>;
+
+            partial class Discount : Script<Shop.DiscountContext, decimal>
+            {
+                protected override decimal Run() => 0m;
+            }
+            """);
+
+        Assert.StartsWith($"{path}(3,10): error CS0234: The type or namespace name 'Internal' does not exist in the namespace 'Shop'", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Every_column_of_a_using_line_maps_into_its_directive()
+    {
+        var (script, _) = ScriptFile.Parse(
+            "using Map = System.Collections.Generic.Dictionary<\n    string,\n    Shop.Internal.Hidden>;\n\n" +
+            "partial class Discount : Script<DiscountContext, decimal> { protected override decimal Run() => 0m; }\n",
+            "discount.cs",
+            "discount.cs");
+        const string generated = "using Map = System.Collections.Generic.Dictionary<string, Shop.Internal.Hidden>;";
+        string[] source = ["using Map = System.Collections.Generic.Dictionary<", "    string,", "    Shop.Internal.Hidden>;"];
+        Assert.Equal(generated, script!.Text.Split('\n')[1]);
+
+        for (var column = 1; column <= generated.Length + 1; column++)
+        {
+            var (line, sourceColumn) = script.ToSource(2, column);
+            Assert.InRange(line, 1, 3);
+            Assert.InRange(sourceColumn, 1, source[line - 1].Length);
+        }
+
+        Assert.Equal((3, 10), script.ToSource(2, generated.IndexOf("Internal", StringComparison.Ordinal) + 1));
+        Assert.Equal((2, 5), script.ToSource(2, generated.IndexOf("string", StringComparison.Ordinal) + 1));
+        Assert.Equal((1, 7), script.ToSource(2, generated.IndexOf("Map", StringComparison.Ordinal) + 1));
     }
 
     [Fact]

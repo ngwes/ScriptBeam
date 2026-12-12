@@ -66,11 +66,9 @@ public class CompileCheckTests
     [Fact]
     public void A_result_of_a_type_of_the_application_compiles()
     {
-        using var workspace = new Workspace().Build(new ScriptClass("Shop.Scripts.Decision", Result: "Shop.DiscountDecision"));
+        using var workspace = new Workspace().Build(new ScriptClass("Decision", Result: "Shop.DiscountDecision"));
         workspace.Write("decision.cs", """
             using Shop;
-
-            namespace Shop.Scripts;
 
             partial class Decision : Script<DiscountContext, DiscountDecision>
             {
@@ -78,6 +76,20 @@ public class CompileCheckTests
                     Order.Total > 1000m
                         ? new DiscountDecision(Order.Total * 0.10m, "large order")
                         : new DiscountDecision(0m, "small order");
+            }
+            """);
+
+        AssertGenerated(workspace.Run());
+    }
+
+    [Fact]
+    public void A_throw_expression_body_compiles()
+    {
+        using var workspace = new Workspace().Build(new ScriptClass("Discount"));
+        workspace.Write("discount.cs", """
+            partial class Discount : Script<Shop.DiscountContext, decimal>
+            {
+                protected override decimal Run() => throw new InvalidOperationException("not available");
             }
             """);
 
