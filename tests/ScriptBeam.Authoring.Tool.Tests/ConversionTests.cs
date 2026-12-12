@@ -712,6 +712,31 @@ public class ConversionTests
     }
 
     [Fact]
+    public void Comments_before_the_arrow_and_before_the_semicolon_of_an_expression_body_are_kept()
+    {
+        var script = Convert("""
+            partial class Discount : Script<DiscountContext, decimal>
+            {
+                protected override decimal Run() // half of the total
+                    /* before any rounding */ =>
+                    Order.Total / 2m
+                    // rounded later
+                    /* by the caller */;
+            }
+            """);
+
+        Assert.Equal(Lf($$"""
+            {{Header}}
+            // half of the total
+            /* before any rounding */
+            return Order.Total / 2m;
+            // rounded later
+            /* by the caller */
+
+            """), script);
+    }
+
+    [Fact]
     public void A_block_comment_before_an_expression_body_keeps_its_shape()
     {
         var script = Convert("""

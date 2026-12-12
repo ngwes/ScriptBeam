@@ -312,14 +312,20 @@ internal sealed class ScriptFile
 
     /// <summary>
     /// The expression of an expression-bodied method as a statement: <c>return</c> and the expression, or the throw
-    /// expression as it is. Comments before the expression go on lines of their own; a trailing comment stays after
-    /// the semicolon.
+    /// expression as it is. Comments before the expression, from the parameter list on, go on lines of their own
+    /// before the statement. A comment after the expression on its last line stays after the semicolon; the other
+    /// comments after the expression go on lines of their own after the statement.
     /// </summary>
     private static List<BodyLine> ExpressionLines(SourceText text, SyntaxNode root, MethodDeclarationSyntax run)
     {
-        var expression = run.ExpressionBody!.Expression;
+        var arrow = run.ExpressionBody!.ArrowToken;
+        var expression = run.ExpressionBody.Expression;
         var result = new List<BodyLine>();
-        foreach (var comment in run.ExpressionBody.ArrowToken.TrailingTrivia.Concat(expression.GetFirstToken().LeadingTrivia).Where(IsComment))
+        var leading = run.ParameterList.CloseParenToken.TrailingTrivia
+            .Concat(arrow.LeadingTrivia)
+            .Concat(arrow.TrailingTrivia)
+            .Concat(expression.GetFirstToken().LeadingTrivia);
+        foreach (var comment in leading.Where(IsComment))
         {
             result.AddRange(CommentLines(text, comment));
         }
@@ -330,7 +336,7 @@ internal sealed class ScriptFile
         var prefix = expression is ThrowExpressionSyntax ? "" : "return ";
         result.AddRange(BodyLines(text, root, expression.SpanStart, expression.Span.End, prefix, suffix, indent: "    "));
 
-        foreach (var comment in trailing.Except(onOneLine))
+        foreach (var comment in run.SemicolonToken.LeadingTrivia.Where(IsComment).Concat(trailing.Except(onOneLine)))
         {
             result.AddRange(CommentLines(text, comment));
         }
