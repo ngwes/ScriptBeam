@@ -42,15 +42,19 @@
     <Error Condition="@(_ScriptBeamTargetFramework->Distinct()->Count()) &gt; 1"
            Text="ScriptBeam.Authoring generates the scripts from one build of the project, but the project targets several frameworks ($(TargetFrameworks)). Give the project of the script classes a single TargetFramework, or set ScriptBeamGenerateScripts to false." />
 
-    <Error Condition="'$(ScriptBeamOutputFolder)' == ''"
+    <PropertyGroup>
+      <!-- A value written on a line of its own carries the white space around it. -->
+      <_ScriptBeamScriptsFolder>$(ScriptBeamScriptsFolder.Trim())</_ScriptBeamScriptsFolder>
+      <_ScriptBeamOutputFolder>$(ScriptBeamOutputFolder.Trim())</_ScriptBeamOutputFolder>
+    </PropertyGroup>
+
+    <Error Condition="'$(_ScriptBeamOutputFolder)' == ''"
            Text="ScriptBeam.Authoring needs to know where to write the scripts: set the property ScriptBeamOutputFolder to the folder of the .csx scripts, or set ScriptBeamGenerateScripts to false." />
 
     <PropertyGroup>
       <_ScriptBeamDotnet>$(DOTNET_HOST_PATH)</_ScriptBeamDotnet>
       <_ScriptBeamDotnet Condition="'$(_ScriptBeamDotnet)' == ''">dotnet</_ScriptBeamDotnet>
       <_ScriptBeamTool>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../tools/net10.0/any/ScriptBeam.Authoring.Tool.dll'))</_ScriptBeamTool>
-      <_ScriptBeamScriptsFolder>$(ScriptBeamScriptsFolder)</_ScriptBeamScriptsFolder>
-      <_ScriptBeamOutputFolder>$(ScriptBeamOutputFolder)</_ScriptBeamOutputFolder>
       <!-- Separators written either way work on every operating system. -->
       <_ScriptBeamScriptsFolder Condition="!$([MSBuild]::IsOSPlatform('Windows'))">$(_ScriptBeamScriptsFolder.Replace('\', '/'))</_ScriptBeamScriptsFolder>
       <_ScriptBeamOutputFolder Condition="!$([MSBuild]::IsOSPlatform('Windows'))">$(_ScriptBeamOutputFolder.Replace('\', '/'))</_ScriptBeamOutputFolder>

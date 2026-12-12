@@ -249,6 +249,26 @@ public class SettingsTests
     }
 
     [Fact]
+    public void Folder_settings_written_on_lines_of_their_own_are_used_without_the_white_space()
+    {
+        using var solution = new TestSolution();
+        solution.WriteScriptsProject(properties: $"""
+            <ScriptBeamOutputFolder>
+                  {TestSolution.DefaultOutputSetting}
+                </ScriptBeamOutputFolder>
+                <ScriptBeamScriptsFolder>
+                  Scripts
+                </ScriptBeamScriptsFolder>
+            """);
+        solution.WriteScript("Discount.cs", ShopSources.Discount);
+
+        var build = solution.Build();
+
+        build.AssertExitCode(0);
+        Assert.Equal(["Discount.csx"], TestSolution.Files(solution.OutputFolder));
+    }
+
+    [Fact]
     public void A_project_with_every_analysis_rule_as_an_error_builds()
     {
         // A script class is never instantiated and is not sealed, by design.
