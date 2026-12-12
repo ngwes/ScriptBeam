@@ -64,6 +64,13 @@ public sealed class Workspace : IDisposable
         return this;
     }
 
+    /// <summary>Builds the assembly of the scripts with these classes and further source.</summary>
+    public Workspace Build(string source, string[] references, params ScriptClass[] classes)
+    {
+        ShopAssemblies.BuildScripts(Bin, classes, references, source);
+        return this;
+    }
+
     /// <summary>Runs the tool on the workspace, with further arguments after the three required ones.</summary>
     public ToolResult Run(params string[] extra) =>
         RunWith(["--input", Input, "--output", Output, "--assembly", AssemblyPath, .. extra]);

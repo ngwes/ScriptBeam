@@ -18,12 +18,14 @@ internal sealed class ScriptChecker : IDisposable
 
     private readonly ScriptLoadContext context;
     private readonly Assembly scripts;
+    private readonly IReadOnlyList<Assembly> references;
     private readonly ScriptCompiler compiler;
 
-    private ScriptChecker(ScriptLoadContext context, Assembly scripts, IEnumerable<Assembly> references, IEnumerable<string> imports)
+    private ScriptChecker(ScriptLoadContext context, Assembly scripts, IReadOnlyList<Assembly> references, IEnumerable<string> imports)
     {
         this.context = context;
         this.scripts = scripts;
+        this.references = references;
         compiler = new ScriptCompiler(new ReferenceSet(references), imports, emitDebugInformation: false);
     }
 
@@ -111,6 +113,104 @@ internal sealed class ScriptChecker : IDisposable
         {
             return exception.Errors;
         }
+    }
+
+    /// <summary>
+    /// The types that the assembly of the scripts declares outside any namespace and that are not script classes,
+    /// when the engine does not reference that assembly; otherwise none.
+    /// </summary>
+    /// <param name="used">The context and result types of the scripts of the run.</param>
+    /// <remarks>
+    /// In a script class, such a type is in scope, and it wins over a type of the same name that a <c>using</c>
+    /// directive brings in. A script compiled without the assembly of the scripts cannot see it, so the same name can
+    /// bind to the other type, and the script would mean something other than the class.
+    /// </remarks>
+    public IReadOnlyList<string> UnseenTypes(IEnumerable<(Type Context, Type Result)> used)
+    {
+        var referenced = new HashSet<Assembly>(references);
+        foreach (var (contextType, resultType) in used)
+        {
+            AddAssembliesOf(contextType, referenced);
+            AddAssembliesOf(resultType, referenced);
+        }
+
+        if (referenced.Contains(scripts))
+        {
+            return [];
+        }
+
+        Type[] types;
+        try
+        {
+            types = scripts.GetTypes();
+        }
+        catch (ReflectionTypeLoadException exception)
+        {
+            types = exception.Types.OfType<Type>().ToArray();
+        }
+
+        return types
+            .Where(type => !type.IsNested && string.IsNullOrEmpty(type.Namespace) && !IsCompilerGenerated(type) && !IsScriptType(type))
+            .Select(NameOf)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+    }
+
+    // The assemblies the engine references for a context or result type, as it finds them.
+    private static void AddAssembliesOf(Type type, HashSet<Assembly> assemblies)
+    {
+        if (type.HasElementType)
+        {
+            AddAssembliesOf(type.GetElementType()!, assemblies);
+            return;
+        }
+
+        assemblies.Add(type.Assembly);
+        if (type.IsGenericType)
+        {
+            foreach (var argument in type.GetGenericArguments())
+            {
+                AddAssembliesOf(argument, assemblies);
+            }
+        }
+    }
+
+    private static bool IsCompilerGenerated(Type type) =>
+        type.Name.StartsWith('<')
+        || type.GetCustomAttributesData().Any(attribute => attribute.AttributeType.FullName == "System.Runtime.CompilerServices.CompilerGeneratedAttribute");
+
+    // A script class, or one of the two base classes. A type whose base types do not load counts as one, so that it is
+    // not reported for a reason that is not its own.
+    private static bool IsScriptType(Type type)
+    {
+        try
+        {
+            for (var current = type; current is not null; current = current.BaseType)
+            {
+                if (current.IsGenericType && BaseClasses.Contains(current.GetGenericTypeDefinition().FullName, StringComparer.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        catch (Exception exception) when (exception is TypeLoadException or IOException or BadImageFormatException)
+        {
+            return true;
+        }
+    }
+
+    // The name as written in C#: Box<T> for Box`1.
+    private static string NameOf(Type type)
+    {
+        if (!type.IsGenericTypeDefinition)
+        {
+            return type.Name;
+        }
+
+        var tick = type.Name.IndexOf('`');
+        return $"{(tick < 0 ? type.Name : type.Name[..tick])}<{string.Join(", ", type.GetGenericArguments().Select(argument => argument.Name))}>";
     }
 
     /// <summary>Unloads the assemblies, so that their files are released once nothing uses their types.</summary>

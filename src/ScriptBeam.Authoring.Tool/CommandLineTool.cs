@@ -9,8 +9,9 @@ namespace ScriptBeam.Authoring.Tool;
 /// </summary>
 /// <remarks>
 /// Every problem is written to standard output as one line in the compiler's format,
-/// <c>file(line,column): error CODE: message</c>, pointing at the <c>.cs</c> file, or <c>path: error: message</c> for
-/// a file that could not be read or written. When any script has a problem, nothing is written and nothing is
+/// <c>file(line,column): error CODE: message</c>, pointing at the <c>.cs</c> file; <c>assembly: error CODE: message</c>
+/// for a problem of the assembly of the scripts; or <c>path: error: message</c> for a file that could not be read or
+/// written. When any script has a problem, nothing is written and nothing is
 /// deleted. Otherwise the <c>.csx</c> files of the output folder become exactly those of this run (see
 /// <see cref="OutputFolder"/>). A failure of the file system is one error line, never a stack trace.
 /// </remarks>
@@ -92,10 +93,17 @@ internal static class CommandLineTool
 
             var failed = 0;
             var scripts = new List<GeneratedScript>();
+            var used = new List<(Type Context, Type Result)>();
             foreach (var (path, relative) in sources)
             {
                 var target = Path.ChangeExtension(relative, ".csx");
-                if (Generate(checker, path, relative, target, output) is { } text)
+                var (text, types) = Generate(checker, path, relative, target, output);
+                if (types is { } found)
+                {
+                    used.Add(found);
+                }
+
+                if (text is not null)
                 {
                     scripts.Add(new GeneratedScript(relative, target, text));
                 }
@@ -105,9 +113,24 @@ internal static class CommandLineTool
                 }
             }
 
-            if (failed > 0)
+            var unseen = checker.UnseenTypes(used);
+            foreach (var name in unseen)
             {
-                output.WriteLine($"{sources.Count} script(s): {failed} failed. Nothing was written to '{options.Output}'.");
+                output.WriteLine(
+                    $"{options.Assembly}: error SBT013: '{checker.AssemblyFileName}' declares the type '{name}' outside any namespace, " +
+                    "and it is not a script class: a script cannot see it, so a name that means this type in a class could mean " +
+                    "another type in the script. Move it to an assembly the engine references");
+            }
+
+            if (failed > 0 || unseen.Count > 0)
+            {
+                var assemblyProblems = unseen.Count switch
+                {
+                    0 => "",
+                    1 => $", and 1 problem with '{checker.AssemblyFileName}'",
+                    _ => $", and {unseen.Count} problems with '{checker.AssemblyFileName}'",
+                };
+                output.WriteLine($"{sources.Count} script(s): {failed} failed{assemblyProblems}. Nothing was written to '{options.Output}'.");
                 return (null, null);
             }
 
@@ -115,8 +138,11 @@ internal static class CommandLineTool
         }
     }
 
-    /// <summary>Generates and checks one script. Returns its text, or null after writing its problems.</summary>
-    private static string? Generate(ScriptChecker checker, string path, string relative, string target, TextWriter output)
+    /// <summary>
+    /// Generates and checks one script. Returns its text, or null after writing its problems; and its context and
+    /// result types when they were found.
+    /// </summary>
+    private static (string? Text, (Type Context, Type Result)? Types) Generate(ScriptChecker checker, string path, string relative, string target, TextWriter output)
     {
         ScriptFile? script;
         IReadOnlyList<Problem> problems;
@@ -127,7 +153,7 @@ internal static class CommandLineTool
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             output.WriteLine($"{path}: error: The file could not be read: {exception.Message}");
-            return null;
+            return (null, null);
         }
 
         foreach (var problem in problems)
@@ -137,14 +163,21 @@ internal static class CommandLineTool
 
         if (script is null)
         {
-            return null;
+            return (null, null);
         }
 
         if (checker.TypesOf(script.ClassName, out var typeProblem) is not { } types)
         {
             Report(output, path, script.ClassLine, script.ClassColumn, "SBT007", typeProblem!);
-            return null;
+            return (null, null);
         }
+
+        return (Check(checker, script, types, path, target, output), types);
+    }
+
+    /// <summary>Checks the types and the compilation of one script. Returns its text, or null after writing its problems.</summary>
+    private static string? Check(ScriptChecker checker, ScriptFile script, (Type Context, Type Result) types, string path, string target, TextWriter output)
+    {
 
         // The engine refuses these types before it compiles anything.
         var hidden = new[] { ("context", types.Context), ("result", types.Result) }.Where(type => !type.Item2.IsVisible).ToList();

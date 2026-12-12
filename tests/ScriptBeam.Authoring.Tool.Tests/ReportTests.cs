@@ -15,6 +15,113 @@ public class ReportTests
         }
         """;
 
+    private const string GlobalHelpers = """
+
+        public static class Helpers
+        {
+            public static decimal Rate => 0.10m;
+        }
+
+        """;
+
+    [Fact]
+    public void SBT013_a_type_outside_any_namespace_in_the_assembly_of_the_scripts()
+    {
+        using var workspace = new Workspace();
+        var other = ShopAssemblies.Compile(Path.Combine(workspace.Root, "lib"), "Other", """
+            namespace Other;
+
+            public static class Helpers
+            {
+                public static decimal Rate => 0.50m;
+            }
+            """);
+        workspace.Build(GlobalHelpers, [other], new ScriptClass("Discount"));
+        workspace.Write("discount.cs", """
+            using Other;
+
+            partial class Discount : Script<Shop.DiscountContext, decimal>
+            {
+                protected override decimal Run() => Helpers.Rate;
+            }
+            """);
+
+        var result = workspace.Run("--reference", other);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(
+            [
+                $"{workspace.AssemblyPath}: error SBT013: {UnseenType("Helpers")}",
+                $"1 script(s): 0 failed, and 1 problem with 'Shop.Scripts.dll'. Nothing was written to '{workspace.Output}'.",
+            ],
+            result.Lines);
+        Assert.False(Directory.Exists(workspace.Output));
+    }
+
+    [Fact]
+    public void SBT013_is_reported_once_for_each_type()
+    {
+        using var workspace = new Workspace().Build(
+            GlobalHelpers + "internal enum Tier { Bronze, Gold }\n",
+            [],
+            new ScriptClass("Discount"),
+            new ScriptClass("Winter"));
+        workspace.Write("discount.cs", RunTests.Source("Discount"));
+        workspace.Write("winter.cs", RunTests.Source("Winter"));
+
+        var result = workspace.Run();
+
+        Assert.Equal(
+            [
+                $"{workspace.AssemblyPath}: error SBT013: {UnseenType("Helpers")}",
+                $"{workspace.AssemblyPath}: error SBT013: {UnseenType("Tier")}",
+                $"2 script(s): 0 failed, and 2 problems with 'Shop.Scripts.dll'. Nothing was written to '{workspace.Output}'.",
+            ],
+            result.Lines);
+    }
+
+    [Fact]
+    public void SBT013_does_not_apply_when_the_assembly_of_the_scripts_is_a_reference()
+    {
+        using var workspace = new Workspace().Build(GlobalHelpers, [], new ScriptClass("Discount"));
+        workspace.Write("discount.cs", RunTests.Source("Discount", "Order.Total * Helpers.Rate"));
+
+        CompileCheckTests.AssertGenerated(workspace.Run("--reference", workspace.AssemblyPath));
+    }
+
+    [Fact]
+    public void SBT013_does_not_apply_when_the_assembly_of_the_scripts_holds_a_context_type()
+    {
+        using var workspace = new Workspace().Build(
+            GlobalHelpers + "namespace Shop.Scripts { public class LocalContext { public decimal Total { get; init; } } }\n",
+            [],
+            new ScriptClass("Discount", Context: "Shop.Scripts.LocalContext"));
+        workspace.Write("discount.cs", """
+            partial class Discount : Script<Shop.Scripts.LocalContext, decimal>
+            {
+                protected override decimal Run() => Total * Helpers.Rate;
+            }
+            """);
+
+        CompileCheckTests.AssertGenerated(workspace.Run());
+    }
+
+    [Fact]
+    public void SBT013_leaves_out_the_types_the_compiler_generates()
+    {
+        using var workspace = new Workspace().Build(
+            "namespace Shop.Scripts { public static class Shapes { public static object Pair => new { Total = 1m, Reason = \"\" }; } }\n",
+            [],
+            new ScriptClass("Discount"));
+        workspace.Write("discount.cs", RunTests.Source("Discount"));
+
+        CompileCheckTests.AssertGenerated(workspace.Run());
+    }
+
+    private static string UnseenType(string name) =>
+        $"'Shop.Scripts.dll' declares the type '{name}' outside any namespace, and it is not a script class: a script cannot see it, " +
+        "so a name that means this type in a class could mean another type in the script. Move it to an assembly the engine references";
+
     [Fact]
     public void A_syntax_error_is_one_line_in_the_compiler_format()
     {

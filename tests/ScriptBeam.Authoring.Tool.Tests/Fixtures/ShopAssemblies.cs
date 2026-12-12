@@ -97,10 +97,14 @@ public static class ShopAssemblies
     /// Writes <c>Shop.dll</c> and <c>Shop.Scripts.dll</c>, which references it and the further references, to a
     /// folder. Returns the path of <c>Shop.Scripts.dll</c>.
     /// </summary>
-    public static string BuildScripts(string folder, IEnumerable<ScriptClass> classes, IEnumerable<string> references)
+    /// <param name="folder">The folder of the assemblies.</param>
+    /// <param name="classes">The classes of <c>Shop.Scripts.dll</c>.</param>
+    /// <param name="references">The further references of <c>Shop.Scripts.dll</c>.</param>
+    /// <param name="source">Further source of <c>Shop.Scripts.dll</c>.</param>
+    public static string BuildScripts(string folder, IEnumerable<ScriptClass> classes, IEnumerable<string> references, string source = "")
     {
         var shop = Compile(folder, "Shop", ShopSource);
-        return Compile(folder, "Shop.Scripts", BaseClassesSource + "\n" + string.Concat(classes.Select(SourceOf)), [shop, .. references]);
+        return Compile(folder, "Shop.Scripts", BaseClassesSource + "\n" + string.Concat(classes.Select(SourceOf)) + source, [shop, .. references]);
     }
 
     /// <summary>Writes <c>Shop.Pricing.dll</c> to a folder and returns its path.</summary>
