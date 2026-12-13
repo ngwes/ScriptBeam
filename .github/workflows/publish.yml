@@ -6,11 +6,14 @@
 # - On nuget.org, a trusted publishing policy for this repository that names the workflow file publish.yml and the
 #   environment nuget.
 # - The secret NUGET_USER, holding the nuget.org user name of the account that created that policy.
+# - The environment nuget limited to the default branch in its deployment branch rules. The workflow refuses to run
+#   when it is started from another branch or a tag, but that ref's own copy of this file runs then, so this setting
+#   is what enforces it.
 #
 # How to release:
 # 1. Set the version in src/Directory.Build.props, and merge that change into main.
 # 2. Push the tag v<version> on that commit of main. Pushing a tag starts nothing.
-# 3. On the Actions page, start this workflow with "Run workflow", giving the tag.
+# 3. On the Actions page, start this workflow with "Run workflow" from the default branch, giving the tag.
 # 4. The workflow creates the GitHub release of the tag, then publishes the packages to nuget.org.
 #
 # With "rehearsal" set, the run stops once the packages are built and kept as a workflow artifact.
@@ -32,7 +35,9 @@ on:
 permissions:
   contents: read
 
-# One release at a time: a release started while another runs waits for it, and none is cancelled
+# One release at a time, and a running release is never cancelled. A release started while another runs waits for
+# it, but GitHub keeps only one run waiting: a run started while one runs and another waits cancels the waiting one
+# and waits in its place.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -44,14 +49,28 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
+      commit: ${{ steps.tag.outputs.commit }}
     steps:
+      # The github-release and nuget jobs need this job, so they do not run either when it fails here
+      - name: Check that the workflow was started from the default branch
+        shell: bash
+        env:
+          WORKFLOW_REF: ${{ github.ref }}
+          DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$WORKFLOW_REF" != "$DEFAULT_REF" ]; then
+            echo "::error::The workflow was started from $WORKFLOW_REF: start it from $DEFAULT_REF, the default branch."
+            exit 1
+          fi
       - name: Fetch the sources, with the whole history and the tags
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      # The steps that follow run the scripts of this workflow's commit, kept aside, never those of the tagged commit
+      # The checks that the tag exists and that its commit is on main are made before anything of that commit runs. The
+      # steps that follow run the scripts of this workflow's commit, kept aside, never those of the tagged commit.
       - name: Check the tag, and check out its commit
+        id: tag
         shell: bash
         env:
           RELEASE_TAG: ${{ inputs.tag }}
@@ -59,7 +78,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
-      - name: Read the version of the packages, and check that the tag is v<version> on main
+      - name: Read the version of the packages, and check that the tag is v<version>
         id: version
         shell: bash
         env:
@@ -75,12 +94,14 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: bash "$RUNNER_TEMP/release-scripts/check-package-files.sh" artifacts "$VERSION"
+      # overwrite: a run whose jobs are all run again replaces the artifact of the earlier attempt
       - name: Keep the packages as a workflow artifact
         uses: actions/upload-artifact@v7
         with:
           name: packages
           path: artifacts/*.nupkg
           if-no-files-found: error
+          overwrite: true
 
   github-release:
     needs: build
@@ -101,7 +122,8 @@ jobs:
         with:
           name: packages
           path: packages
-      # When the release exists, as when a run is repeated, the packages are attached to it again
+      # Fails, before it creates or changes anything, when the tag is no longer on the commit the packages were built
+      # from. When the release exists, as when a run is repeated, the script completes it: see the script.
       - name: Create the GitHub release of the tag, with the packages
         shell: bash
         env:
@@ -109,6 +131,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.tag }}
           VERSION: ${{ needs.build.outputs.version }}
+          COMMIT: ${{ needs.build.outputs.commit }}
         run: bash .github/scripts/github-release.sh packages
 
   nuget:
