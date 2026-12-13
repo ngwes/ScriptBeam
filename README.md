@@ -7,6 +7,8 @@ Use it when an application has to run small pieces of logic that are stored as t
 <!-- docs-site:skip-start -->
 Documentation site: <https://ngwes.github.io/ScriptBeam/>
 
+NuGet packages: [ScriptBeam](https://www.nuget.org/packages/ScriptBeam) · [ScriptBeam.Authoring](https://www.nuget.org/packages/ScriptBeam.Authoring)
+
 Contents: [How it works](#how-it-works) · [Install](#install) · [Quick start](#quick-start) · [Writing scripts](#writing-scripts) · [The context object](#the-context-object) · [Caching](#caching) · [Memory and lifetime](#memory-and-lifetime) · [Errors](#errors) · [Cancellation](#cancellation) · [Debug information](#debug-information) · [References and imports](#references-and-imports) · [Writing scripts as C# classes](#writing-scripts-as-c-classes) · [Security](#security) · [Limitations](#limitations) · [Agent skills](#agent-skills) · [License](#license)
 <!-- docs-site:skip-end -->
 
@@ -25,7 +27,7 @@ Create one `ScriptEngine` and keep it for the life of the application. It is saf
 
 ## Install
 
-ScriptBeam targets .NET 10. It will be available on NuGet as the package `ScriptBeam`; once published, add it with:
+ScriptBeam targets .NET 10. It is on NuGet as the package [`ScriptBeam`](https://www.nuget.org/packages/ScriptBeam); add it with:
 
 ```shell
 dotnet add package ScriptBeam
@@ -33,7 +35,7 @@ dotnet add package ScriptBeam
 
 It depends on `Microsoft.CodeAnalysis.CSharp` (the C# compiler) and `Microsoft.Extensions.Caching.Abstractions` (for `IDistributedCache`). It does not depend on any particular cache backend.
 
-A second package, `ScriptBeam.Authoring`, is optional: it lets you write scripts as C# classes, with the help of an IDE, and checks every script when the project builds. It is a development dependency with no package dependencies of its own, it goes in a class library of its own, not in the application, and its version should be that of the `ScriptBeam` package the application runs; see [Writing scripts as C# classes](#writing-scripts-as-c-classes).
+A second package, [`ScriptBeam.Authoring`](https://www.nuget.org/packages/ScriptBeam.Authoring), is optional: it lets you write scripts as C# classes, with the help of an IDE, and checks every script when the project builds. It is a development dependency with no package dependencies of its own, it goes in a class library of its own, not in the application, and its version should be that of the `ScriptBeam` package the application runs; see [Writing scripts as C# classes](#writing-scripts-as-c-classes).
 
 ## Quick start
 
