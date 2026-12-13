@@ -1,4 +1,4 @@
-# ScriptBeam
+# ![](https://raw.githubusercontent.com/ngwes/ScriptBeam/main/site/src/assets/scriptbeam-mark.svg) ScriptBeam
 
 ScriptBeam runs C# script text against a context object and returns a result of the type you choose. The compiled code of every script can always be unloaded: once the script has ended and nothing still uses its code, such as work the script left running, the code is freed, so memory stays bounded however many scripts run, and however often.
 
