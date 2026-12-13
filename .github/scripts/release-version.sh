@@ -4,8 +4,9 @@
 # Reads the version of each package project given, with MSBuild, and fails unless they all have the same one. Prints
 # that version, and writes it as the step output "version" when GITHUB_OUTPUT is set.
 #
-# When RELEASE_TAG is set, it also fails unless the tag is "v" followed by exactly that version and the commit checked
-# out, the tagged one, is on the main branch: MAIN_REF, refs/remotes/origin/main by default.
+# When RELEASE_TAG is set, it also fails unless the tag has the form v<version> (check-tag-form.sh) and is "v" followed
+# by exactly that version. MSBuild runs code of the commit checked out, so the checks that the tag exists and that its
+# commit is on main are made before that commit is checked out, by checkout-release-tag.sh, and not here.
 set -euo pipefail
 
 fail() {
@@ -16,6 +17,10 @@ fail() {
 if [ "$#" -lt 1 ]; then
   echo "::error::Usage: $0 <project>..."
   exit 2
+fi
+
+if [ -n "${RELEASE_TAG:-}" ]; then
+  bash "$(dirname "$0")/check-tag-form.sh"
 fi
 
 version=""
@@ -39,27 +44,10 @@ for project in "$@"; do
 done
 
 if [ -n "${RELEASE_TAG:-}" ]; then
-  case $RELEASE_TAG in
-    v*) ;;
-    *) fail "The tag $RELEASE_TAG does not start with v: for version $version the tag must be v$version." ;;
-  esac
   if [ "$RELEASE_TAG" != "v$version" ]; then
     fail "The tag $RELEASE_TAG does not match the version of the packages, $version: the tag must be v$version."
   fi
-
-  main_ref=${MAIN_REF:-refs/remotes/origin/main}
-  if ! git rev-parse --verify --quiet "$main_ref^{commit}" > /dev/null; then
-    fail "$main_ref is not in the clone, so the tagged commit cannot be checked against main."
-  fi
-  commit=$(git rev-parse HEAD)
-  status=0
-  git merge-base --is-ancestor "$commit" "$main_ref" || status=$?
-  if [ "$status" -eq 1 ]; then
-    fail "The tagged commit $commit is not on main ($main_ref)."
-  elif [ "$status" -ne 0 ]; then
-    fail "Checking whether the tagged commit $commit is on main ($main_ref) failed."
-  fi
-  echo "The tag $RELEASE_TAG matches the version of the packages, and its commit $commit is on main."
+  echo "The tag $RELEASE_TAG matches the version of the packages."
 fi
 
 echo "$version"
