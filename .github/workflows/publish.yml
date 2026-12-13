@@ -1,84 +1,153 @@
-# Publishes the packages ScriptBeam and ScriptBeam.Authoring to nuget.org with trusted publishing: the job exchanges a
+# Releases the packages ScriptBeam and ScriptBeam.Authoring: builds and tests the commit of a tag, creates the GitHub
+# release of that tag, then publishes the packages to nuget.org with trusted publishing. The nuget job exchanges a
 # GitHub OIDC token for a short-lived API key, and no API key is stored anywhere.
 #
 # What the workflow needs outside the repository:
 # - On nuget.org, a trusted publishing policy for this repository that names the workflow file publish.yml and the
 #   environment nuget.
-# - The repository secret NUGET_USER, holding the nuget.org user name of the account that created that policy.
+# - The secret NUGET_USER, holding the nuget.org user name of the account that created that policy.
 #
 # How to release:
 # 1. Set the version in src/Directory.Build.props, and merge that change into main.
-# 2. Push the tag v<version> on that commit of main: git tag v<version> && git push origin v<version>
-name: Publish to nuget.org
+# 2. Push the tag v<version> on that commit of main. Pushing a tag starts nothing.
+# 3. On the Actions page, start this workflow with "Run workflow", giving the tag.
+# 4. The workflow creates the GitHub release of the tag, then publishes the packages to nuget.org.
+#
+# With "rehearsal" set, the run stops once the packages are built and kept as a workflow artifact.
+name: Release
 
 on:
-  # A tag v<version> publishes that version
-  push:
-    tags: ['v*']
-  # A "Run workflow" button on the Actions page, for a rehearsal: every step except the login and the push
   workflow_dispatch:
+    inputs:
+      tag:
+        description: The tag to release, v<version>, for example v0.1.0
+        required: true
+        type: string
+      rehearsal:
+        description: Rehearsal, which only builds the packages and keeps them as a workflow artifact
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+# One release at a time: a release started while another runs waits for it, and none is cancelled
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
-  publish:
+  build:
     runs-on: ubuntu-latest
-    environment: nuget
     permissions:
       contents: read
-      id-token: write
-    concurrency:
-      group: publish-nuget
-      cancel-in-progress: false
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - name: Fetch the sources, with the whole history
+      - name: Fetch the sources, with the whole history and the tags
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
+      # The steps that follow run the scripts of this workflow's commit, kept aside, never those of the tagged commit
+      - name: Check the tag, and check out its commit
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: bash .github/scripts/checkout-release-tag.sh "$RUNNER_TEMP/release-scripts"
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
-      # For a tag, the script also checks that the tag is v<version> and that the tagged commit is on main
-      - name: Read the version of the packages, and check the tag
+      - name: Read the version of the packages, and check that the tag is v<version> on main
         id: version
         shell: bash
         env:
-          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
-        run: bash .github/scripts/release-version.sh src/ScriptBeam src/ScriptBeam.Authoring
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: bash "$RUNNER_TEMP/release-scripts/release-version.sh" src/ScriptBeam src/ScriptBeam.Authoring
       - name: Test
         run: dotnet test ScriptBeam.slnx -c Release
       - name: Pack, and check that no assembly built here carries a path of the runner
         shell: bash
-        run: bash .github/scripts/pack.sh artifacts
+        run: bash "$RUNNER_TEMP/release-scripts/pack.sh" artifacts
       - name: Check that the two packages, and nothing else, are there
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.version }}
-        run: bash .github/scripts/check-package-files.sh artifacts "$VERSION"
+        run: bash "$RUNNER_TEMP/release-scripts/check-package-files.sh" artifacts "$VERSION"
       - name: Keep the packages as a workflow artifact
         uses: actions/upload-artifact@v7
         with:
           name: packages
           path: artifacts/*.nupkg
           if-no-files-found: error
+
+  github-release:
+    needs: build
+    if: ${{ !inputs.rehearsal }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # Only for the scripts: this job, which can write to the repository, runs nothing of the tagged commit
+      - name: Fetch the scripts of the default branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Download the packages
+        uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: packages
+      # When the release exists, as when a run is repeated, the packages are attached to it again
+      - name: Create the GitHub release of the tag, with the packages
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: bash .github/scripts/github-release.sh packages
+
+  nuget:
+    needs: [build, github-release]
+    if: ${{ !inputs.rehearsal }}
+    runs-on: ubuntu-latest
+    environment: nuget
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # Only for the scripts: this job builds nothing and runs no tests, it pushes the packages the build job made
+      - name: Fetch the scripts of the default branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Download the packages
+        uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: packages
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Check that the two packages, and nothing else, are there
+        shell: bash
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: bash .github/scripts/check-package-files.sh packages "$VERSION"
       - name: Log in to nuget.org with trusted publishing
         id: login
-        if: github.event_name == 'push'
         uses: NuGet/login@v1
         with:
           user: ${{ secrets.NUGET_USER }}
-      # --skip-duplicate: a package already on nuget.org is skipped, so a run that failed after pushing one package
-      # completes when it is run again
       - name: Push the packages to nuget.org
-        if: github.event_name == 'push'
         shell: bash
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          for package in "artifacts/ScriptBeam.$VERSION.nupkg" "artifacts/ScriptBeam.Authoring.$VERSION.nupkg"; do
-            dotnet nuget push "$package" --api-key "$NUGET_API_KEY" \
-              --source https://api.nuget.org/v3/index.json --skip-duplicate
-          done
+          VERSION: ${{ needs.build.outputs.version }}
+        run: bash .github/scripts/push-packages.sh packages "$VERSION"
