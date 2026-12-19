@@ -44,6 +44,12 @@ jobs:
     name: Oldest SDK (10.0.100)
     runs-on: ubuntu-latest
     container: mcr.microsoft.com/dotnet/sdk:10.0.100
+    # SourceLink in SDK 10.0.100 cannot read a repository with the extension objectformat, which actions/checkout
+    # writes ("Unsupported repository extension 'objectformat'"); newer SDKs can. The tests do not need the source
+    # control information, so the build does not ask for it. As an environment variable it also reaches the dotnet
+    # commands the tests start in the repository.
+    env:
+      EnableSourceControlManagerQueries: "false"
     steps:
       - uses: actions/checkout@v7
       # Leaves out one test: it makes a project with two targets by giving .NET 10 two names (net10.0 and
