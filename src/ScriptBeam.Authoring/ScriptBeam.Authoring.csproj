@@ -27,8 +27,16 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- An older compiler API on purpose: the generator must load in the compiler of any IDE that opens the project. -->
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.8.0" PrivateAssets="all" />
+    <!--
+      Roslyn floor. The generator runs inside the compiler of whoever builds a project that uses it, and a generator
+      built against a newer compiler API than that compiler's fails to load (CS9057). So this is the Roslyn of the
+      oldest SDK that can build a project using ScriptBeam: ScriptBeam targets net10.0, which needs SDK 10.0.100
+      (Visual Studio 2026 18.0), and that SDK ships Roslyn 5.0.
+      Raise it only together with the minimum .NET version, to the Roslyn of that version's first SDK (x.0.100).
+      Dependabot ignores this package for this project on purpose (.github/dependabot.yml), and the "Oldest SDK" job
+      of the CI workflow builds the package tests with SDK 10.0.100 to check the floor.
+    -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>
