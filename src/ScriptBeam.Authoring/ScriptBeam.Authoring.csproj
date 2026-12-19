@@ -36,7 +36,7 @@
       Dependabot ignores this package for this project on purpose (.github/dependabot.yml), and the "Oldest SDK" job
       of the CI workflow builds the package tests with SDK 10.0.100 to check the floor.
     -->
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.13.0" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>
