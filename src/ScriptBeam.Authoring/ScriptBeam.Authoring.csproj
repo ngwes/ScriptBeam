@@ -28,7 +28,7 @@
 
   <ItemGroup>
     <!-- An older compiler API on purpose: the generator must load in the compiler of any IDE that opens the project. -->
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.8.0" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.13.0" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>
