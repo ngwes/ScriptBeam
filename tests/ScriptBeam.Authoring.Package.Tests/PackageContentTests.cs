@@ -116,8 +116,17 @@ public partial class PackageContentTests
         var groups = Nuspec.MetadataElement(nuspec).Elements().Single(element => element.Name.LocalName == "dependencies").Elements().ToList();
         var group = Assert.Single(groups);
         Assert.Equal("net10.0", group.Attribute("targetFramework")?.Value);
+        // Which packages the engine depends on is fixed here; their versions are the ones the project declares, so an
+        // update of a dependency does not need this test to change, and a dependency added or lost still fails it.
+        var declared = XDocument.Load(Path.Combine(Repo.Root, "src", "ScriptBeam", "ScriptBeam.csproj"))
+            .Descendants("PackageReference")
+            .Select(reference => (Id: reference.Attribute("Include")?.Value, Version: reference.Attribute("Version")?.Value))
+            .ToList();
         Assert.Equal(
-            ["Microsoft.CodeAnalysis.CSharp 5.12.0", "Microsoft.Extensions.Caching.Abstractions 10.0.15"],
+            ["Microsoft.CodeAnalysis.CSharp", "Microsoft.Extensions.Caching.Abstractions"],
+            declared.Select(reference => reference.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            declared.Select(reference => $"{reference.Id} {reference.Version}").Order(StringComparer.Ordinal),
             group.Elements().Select(dependency => $"{dependency.Attribute("id")?.Value} {dependency.Attribute("version")?.Value}").Order(StringComparer.Ordinal));
         Assert.Equal(File.ReadAllBytes(Path.Combine(Repo.Root, "README.md")), PackageFeed.ReadEntry(package, "README.md"));
     }
