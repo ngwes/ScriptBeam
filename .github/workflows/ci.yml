@@ -34,3 +34,28 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: bash .github/scripts/pack.sh artifacts
+
+  # ScriptBeam.Authoring is a source generator: it runs inside the compiler of whoever builds a project that uses it,
+  # and it fails to load (CS9057) in a compiler older than the Roslyn it was built against. The job above runs on
+  # whatever SDK is newest on the runner, so it cannot see that. This job builds the package tests with the oldest SDK
+  # a project using ScriptBeam can be built with: the official image of SDK 10.0.100 holds that SDK and no other.
+  # Raise the image together with the minimum .NET version of ScriptBeam and the Roslyn version of the generator.
+  oldest-sdk:
+    name: Oldest SDK (10.0.100)
+    runs-on: ubuntu-latest
+    container: mcr.microsoft.com/dotnet/sdk:10.0.100
+    # SourceLink in SDK 10.0.100 cannot read a repository with the extension objectformat, which actions/checkout
+    # writes ("Unsupported repository extension 'objectformat'"); newer SDKs can. The tests do not need the source
+    # control information, so the build does not ask for it. As an environment variable it also reaches the dotnet
+    # commands the tests start in the repository.
+    env:
+      EnableSourceControlManagerQueries: "false"
+    steps:
+      - uses: actions/checkout@v7
+      # Leaves out one test: it makes a project with two targets by giving .NET 10 two names (net10.0 and
+      # netcoreapp10.0), and the NuGet of SDK 10.0.100 refuses those as duplicates before the generator runs, so the
+      # project is refused with NuGet's error instead of ScriptBeam's. Newer SDKs accept them; the job above runs it.
+      - name: Package tests
+        run: >-
+          dotnet test tests/ScriptBeam.Authoring.Package.Tests -c Release
+          --filter "FullyQualifiedName!=ScriptBeam.Authoring.Package.Tests.SettingsTests.A_project_with_several_target_frameworks_is_refused"

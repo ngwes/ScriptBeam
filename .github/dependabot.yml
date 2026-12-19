@@ -1,7 +1,36 @@
 version: 2
 updates:
+  # NuGet is split by project, because an ignore rule applies to every project an entry covers.
+
+  # The engine: a library, so it declares the lowest versions it needs. It stays on the Microsoft.Extensions
+  # packages of its target framework (.NET 10); remove this ignore rule when ScriptBeam moves to the next .NET.
   - package-ecosystem: nuget
-    directory: /
+    directory: /src/ScriptBeam
+    assignees: [ngwes]
+    schedule:
+      interval: weekly
+      day: monday
+    ignore:
+      - dependency-name: "Microsoft.Extensions.*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      nuget-engine-minor-patch:
+        update-types: [minor, patch]
+
+  # The source generator: its Roslyn version is a floor chosen on purpose, not one to keep current.
+  # See the comment in src/ScriptBeam.Authoring/ScriptBeam.Authoring.csproj.
+  - package-ecosystem: nuget
+    directory: /src/ScriptBeam.Authoring
+    assignees: [ngwes]
+    schedule:
+      interval: weekly
+      day: monday
+    ignore:
+      - dependency-name: "Microsoft.CodeAnalysis.CSharp"
+
+  # The tool and the tests.
+  - package-ecosystem: nuget
+    directories: ["/src/ScriptBeam.Authoring.Tool", "/tests/*"]
     assignees: [ngwes]
     schedule:
       interval: weekly
