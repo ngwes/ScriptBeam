@@ -1,41 +1,25 @@
 version: 2
 updates:
-  # NuGet is split by project, because an ignore rule applies to every project an entry covers.
-
-  # The engine: a library, so it declares the lowest versions it needs. It stays on the Microsoft.Extensions
-  # packages of its target framework (.NET 10); remove this ignore rule when ScriptBeam moves to the next .NET.
+  # NuGet: one entry for the whole solution. Dependabot follows project references (from a test project into
+  # src/), so an ignore rule holds only if it covers every project.
   - package-ecosystem: nuget
-    directory: /src/ScriptBeam
+    directory: /
     assignees: [ngwes]
     schedule:
       interval: weekly
       day: monday
     ignore:
+      # Roslyn is moved by hand. In the generator it is a floor (see the comment in
+      # src/ScriptBeam.Authoring/ScriptBeam.Authoring.csproj); in the engine it sets the C# that scripts can use.
+      - dependency-name: "Microsoft.CodeAnalysis.CSharp"
+      # The engine, a library, declares the lowest versions it needs: it stays on the Microsoft.Extensions
+      # packages of its target framework (.NET 10). Remove this when ScriptBeam moves to the next .NET (#34).
       - dependency-name: "Microsoft.Extensions.*"
         update-types: ["version-update:semver-major"]
     groups:
-      nuget-engine-minor-patch:
-        update-types: [minor, patch]
-
-  # The source generator: its Roslyn version is a floor chosen on purpose, not one to keep current.
-  # See the comment in src/ScriptBeam.Authoring/ScriptBeam.Authoring.csproj.
-  - package-ecosystem: nuget
-    directory: /src/ScriptBeam.Authoring
-    assignees: [ngwes]
-    schedule:
-      interval: weekly
-      day: monday
-    ignore:
-      - dependency-name: "Microsoft.CodeAnalysis.CSharp"
-
-  # The tool and the tests.
-  - package-ecosystem: nuget
-    directories: ["/src/ScriptBeam.Authoring.Tool", "/tests/*"]
-    assignees: [ngwes]
-    schedule:
-      interval: weekly
-      day: monday
-    groups:
+      # Test tools only reach the test projects: all their updates, majors too, in one pull request.
+      test-tools:
+        patterns: ["xunit*", "Microsoft.NET.Test.Sdk", "coverlet*"]
       nuget-minor-patch:
         update-types: [minor, patch]
   - package-ecosystem: npm
